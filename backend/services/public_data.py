@@ -1,6 +1,7 @@
 import os
 import json
 import hashlib
+import re
 import logging
 import requests
 import urllib3
@@ -220,6 +221,76 @@ def get_transactions(apt_config: dict, months: int = 12, force_refresh: bool = F
     })
     logger.info(f"[transactions] Refreshed & cached {len(all_items)} items for {apt_name_key}")
     return all_items
+
+
+# --- 단지 추가: 실거래가 단지명 후보 ---
+CANDIDATE_MONTHS = 12
+MAX_CANDIDATES = 8
+
+
+class TransactionsUnavailable(Exception):
+    """RTMS API가 전부 실패해서 후보를 만들 수 없음."""
+
+
+def _normalize_name(name: str) -> str:
+    s = re.sub(r"\(.*?\)", "", name or "")
+    s = re.sub(r"\s+", "", s).replace("아파트", "").lower()
+    for suffix in ("단지", "차"):
+        if s.endswith(suffix):
+            s = s[: -len(suffix)]
+    return s
+
+
+def _similar_names(a: str, b: str) -> bool:
+    na, nb = _normalize_name(a), _normalize_name(b)
+    if not na or not nb:
+        return False
+    if na in nb or nb in na:
+        return True
+    common = len(set(na) & set(nb))
+    return common / min(len(set(na)), len(set(nb))) >= 0.6
+
+
+def rank_name_candidates(items: list[dict], dong: str, build_year: str, naver_name: str) -> dict:
+    """RTMS 원본 거래 → 같은 동의 단지명 후보와 자동 결정 여부."""
+    groups: dict[tuple[str, str], int] = {}
+    for it in items:
+        if it.get("cdealType", "").strip() == "O" or it.get("umdNm", "").strip() != dong:
+            continue
+        key = (it.get("aptNm", "").strip(), it.get("buildYear", "").strip())
+        groups[key] = groups.get(key, 0) + 1
+
+    candidates = [
+        {"name": name, "buildYear": year, "count": count, "similar": _similar_names(name, naver_name)}
+        for (name, year), count in groups.items()
+    ]
+    candidates.sort(key=lambda c: (c["buildYear"] == build_year, c["similar"], c["count"]), reverse=True)
+    candidates = candidates[:MAX_CANDIDATES]
+
+    # 같은 동·같은 년도에 다른 단지가 흔하므로(재개발 단지 등), 이름이 비슷한 같은
+    # 년도 후보가 하나라도 있으면 그것들로 자동 결정한다. 비슷하지 않은 이름은 다른 단지.
+    selected = [c["name"] for c in candidates if c["buildYear"] == build_year and c["similar"]]
+    return {"auto": bool(selected), "selected": selected, "candidates": candidates}
+
+
+def find_name_candidates(lawd_cd: str, dong: str, build_year: str, naver_name: str) -> dict:
+    """최근 12개월 RTMS 원본으로 후보 계산. 전부 실패하면 TransactionsUnavailable."""
+    now = datetime.now()
+    ymds = [(now - relativedelta(months=i)).strftime("%Y%m") for i in range(CANDIDATE_MONTHS)]
+
+    def _safe(ymd):
+        try:
+            return _fetch_month(lawd_cd, ymd)
+        except Exception as e:
+            logger.warning(f"[candidates] {lawd_cd} {ymd} fetch failed: {_redact(e)}")
+            return None
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        results = list(pool.map(_safe, ymds))
+    if all(r is None for r in results):
+        raise TransactionsUnavailable(lawd_cd)
+    items = [it for r in results if r for it in r]
+    return rank_name_candidates(items, dong, build_year, naver_name)
 
 
 def get_monthly_summary(transactions: list[dict]) -> list[dict]:
