@@ -90,3 +90,34 @@ def test_removing_custom_apartment_disables_alert(client, sent):
         assert "naver-777" not in alerts.enabled_ids()
     finally:
         config.APARTMENTS.pop("naver-777", None)
+
+
+def test_test_alert_sends_latest_deal(client, sent, monkeypatch):
+    monkeypatch.setattr(app_module, "_last_test_alert", {})
+    deals = BASE + [{"date": "2026-11-13", "price": 134000, "floor": "12", "area": 84.9}]
+    monkeypatch.setattr(app_module, "get_transactions", lambda apt, months, apt_id: deals)
+    client.put(f"/api/alerts/{APT}")
+    r = client.post(f"/api/alerts/{APT}/test")
+    assert r.status_code == 200
+    assert sent["texts"][-1] == (
+        "🧪 테스트 알림 (실제 새 거래 아님)\n"
+        "🏠 e편한세상수색에코포레 새 실거래\n"
+        "26.11.13 · 113㎡(34평) · 12층 · 13.4억"
+    )
+    # 1분 안에 다시 누르면 거절 (텔레그램 도배 방지)
+    r = client.post(f"/api/alerts/{APT}/test")
+    assert r.status_code == 429 and len(sent["texts"]) == 2
+
+
+def test_test_alert_requires_alert_on(client, sent, monkeypatch):
+    monkeypatch.setattr(app_module, "_last_test_alert", {})
+    r = client.post(f"/api/alerts/{APT}/test")
+    assert r.status_code == 400 and sent["texts"] == []
+
+
+def test_test_alert_no_deals(client, sent, monkeypatch):
+    monkeypatch.setattr(app_module, "_last_test_alert", {})
+    client.put(f"/api/alerts/{APT}")
+    monkeypatch.setattr(app_module, "get_transactions", lambda apt, months, apt_id: [])
+    r = client.post(f"/api/alerts/{APT}/test")
+    assert r.status_code == 404 and len(sent["texts"]) == 1

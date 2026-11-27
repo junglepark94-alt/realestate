@@ -82,7 +82,7 @@ def area_label(area) -> str:
     return f"{supply}㎡({round(supply / 3.3058)}평)"
 
 
-def _deal_line(tx: dict) -> str:
+def deal_line(tx: dict) -> str:
     d = str(tx.get("date", ""))[2:].replace("-", ".")
     return f"{d} · {area_label(tx.get('area'))} · {tx.get('floor')}층 · {tx.get('price', 0) / 10000:.1f}억"
 
@@ -148,9 +148,9 @@ def check(apt_id: str, name: str, transactions: list[dict], today: date | None =
 
         messages = []
         if new:
-            messages.append("\n".join([f"🏠 {name} 새 실거래"] + [_deal_line(t) for t in new]))
+            messages.append("\n".join([f"🏠 {name} 새 실거래"] + [deal_line(t) for t in new]))
         if cancelled:
-            messages.append("\n".join([f"❌ {name} 해제된 거래"] + [_deal_line(t) for t in cancelled]))
+            messages.append("\n".join([f"❌ {name} 해제된 거래"] + [deal_line(t) for t in cancelled]))
         try:
             for m in messages:
                 send_telegram(m)

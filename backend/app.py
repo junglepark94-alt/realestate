@@ -307,6 +307,35 @@ def update_alert(apt_id):
     return jsonify({"ids": _alert_ids()})
 
 
+TEST_ALERT_COOLDOWN = 60  # seconds — 로그인이 없으니 텔레그램 도배 방지
+_last_test_alert: dict[str, float] = {}
+
+
+@app.route("/api/alerts/<apt_id>/test", methods=["POST"])
+def test_alert(apt_id):
+    """가장 최근 실거래로 실제 알림과 같은 모양의 테스트 메시지를 보낸다."""
+    apt = APARTMENTS.get(apt_id)
+    if not apt:
+        return jsonify({"error": "아파트를 찾을 수 없습니다"}), 404
+    if not alerts.is_configured() or apt_id not in alerts.enabled_ids():
+        return jsonify({"error": "먼저 🔔 알림을 켜 주세요"}), 400
+    if time.time() - _last_test_alert.get(apt_id, 0) < TEST_ALERT_COOLDOWN:
+        return jsonify({"error": "잠시 뒤 다시 시도해 주세요"}), 429
+    deals = get_transactions(apt, months=24, apt_id=apt_id)
+    if not deals:
+        return jsonify({"error": "보낼 실거래가 없어요"}), 404
+    latest = deals[-1]  # 날짜 오름차순
+    try:
+        alerts.send_telegram(
+            "🧪 테스트 알림 (실제 새 거래 아님)\n"
+            f"🏠 {apt['name']} 새 실거래\n{alerts.deal_line(latest)}"
+        )
+    except alerts.AlertSendError:
+        return jsonify({"error": "텔레그램 설정을 확인해 주세요"}), 502
+    _last_test_alert[apt_id] = time.time()
+    return jsonify({"ok": True, "deal": latest})
+
+
 # 가족 공용 즐겨찾기: 로그인 없이 모두가 하나의 목록을 공유한다.
 # 동시 편집 시 서로의 변경을 덮어쓰지 않도록 목록 통째가 아닌 단지 단위로 추가/삭제.
 _FAVORITES_KEY = "favorites"
