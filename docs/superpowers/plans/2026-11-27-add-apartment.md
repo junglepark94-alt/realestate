@@ -51,17 +51,17 @@
   - `apartments.is_custom(apt_id: str) -> bool`
   - 모든 수정은 모듈 `threading.Lock` 안에서.
 
-- [ ] **Step 1: Write failing tests** (`isolated` fixture가 cache를 비움; 각 테스트는 끝에 `config.APARTMENTS`에서 `naver-*` 키를 지우는 fixture 사용)
+- [x] **Step 1: Write failing tests** (`isolated` fixture가 cache를 비움; 각 테스트는 끝에 `config.APARTMENTS`에서 `naver-*` 키를 지우는 fixture 사용)
   - `test_add_persists_and_loads`: `add_custom("naver-1", cfg)` → `"naver-1" in config.APARTMENTS`; dict에서 지운 뒤 `load_custom()` → 다시 있음.
   - `test_duplicate_complex_returns_existing`: 같은 `complex_no`로 두 번 추가 → 두 번째 반환값 == 첫 id, 저장된 ids 길이 1. config 단지의 complex_no(`"111964"`)로 추가 → `"hillstate-nokbun"` 반환.
   - `test_limit`: 20개 추가 후 21번째 → `LimitReached`.
   - `test_remove`: 추가 → `cache.write_json("listings_naver-1", {...})` → `remove_custom` → dict·저장소·캐시 모두 없음. `remove_custom("hillstate-nokbun")` → `NotCustom`. 없는 id → `KeyError`.
   - `test_refresh_all_survives_concurrent_add_remove`: `fake_scrape`가 첫 호출 때 `add_custom` 과 다른 추가 단지 `remove_custom`을 실행 → `scheduler.refresh_all()`이 `True`, 예외 없음.
   - `test_cache_delete_json`: write → delete → `read_json` is None; 없는 키 delete는 예외 없음.
-- [ ] **Step 2: Run** `python -m pytest tests/test_apartments.py -q` → FAIL (`ModuleNotFoundError: apartments`)
-- [ ] **Step 3: Implement** 위 Interfaces. 순회 지점 4곳을 `list(...)`로 바꾸고, `refresh_all` 루프는 `apt_id not in APARTMENTS`면 건너뛴다. `app.py`는 `start_scheduler()` 전에 `apartments.load_custom()`.
-- [ ] **Step 4: Run** `python -m pytest tests -q` → 전체 PASS
-- [ ] **Step 5: Commit** `feat: persistent store for apartments added from the app`
+- [x] **Step 2: Run** `python -m pytest tests/test_apartments.py -q` → FAIL (`ModuleNotFoundError: apartments`)
+- [x] **Step 3: Implement** 위 Interfaces. 순회 지점 4곳을 `list(...)`로 바꾸고, `refresh_all` 루프는 `apt_id not in APARTMENTS`면 건너뛴다. `app.py`는 `start_scheduler()` 전에 `apartments.load_custom()`.
+- [x] **Step 4: Run** `python -m pytest tests -q` → 전체 PASS
+- [x] **Step 5: Commit** `feat: persistent store for apartments added from the app`
 
 ### Task 2: 네이버 단지 검색 (`naver_land.search_complexes`)
 
@@ -74,17 +74,17 @@
   - `naver_land.parse_complex_list(raw: dict) -> list[dict]` (순수 함수) — 각 항목 키: `complexNo: str, name, address, gu, dong, lawdCd(cortarNo[:5]), moveinYm, households: int, builder, sizeRange, photoUrl`.
   - `naver_land.search_complexes(query: str) -> list[dict]` — Playwright 스레드에서 실행, 응답 없으면 `[]`. 질의 2자 미만이면 `ValueError`.
 
-- [ ] **Step 1: Write failing tests**
+- [x] **Step 1: Write failing tests**
   - `test_parse_keeps_apartments_only`: fixture → 길이 2, 오피스텔 없음.
   - `test_parse_fields`: 첫 항목 `== {"complexNo": "111964", "name": "힐스테이트녹번", ..., "lawdCd": "11380", "households": 952, ...}`.
   - `test_parse_empty_and_bad_household`: `{}` → `[]`; `houseHoldNumber: ""` → `households == 0`.
   - `test_parse_caps_at_10`: 아파트 15개 → 10개.
   - `test_search_short_query`: `search_complexes("녹")` → `ValueError`.
   - `test_search_runs_on_playwright_thread`: `_scrape_complex_search`(검색 페이지 이동+가로채기 내부 함수)를 monkeypatch해 스레드명 기록 → `"playwright"`로 시작.
-- [ ] **Step 2: Run** `python -m pytest tests/test_naver_search.py -q` → FAIL
-- [ ] **Step 3: Implement** `_scrape_complex_search(query) -> dict | None` (기존 `_scrape_listings`처럼 `_make_page`, `complexSearch.naver` 응답 가로채기, finally에서 context close) + 위 두 함수.
-- [ ] **Step 4: Run** 전체 pytest → PASS. 그리고 수동 확인: `python -c "...search_complexes('녹번')"` 가 힐스테이트녹번(111964) 포함.
-- [ ] **Step 5: Commit** `feat: Naver complex search`
+- [x] **Step 2: Run** `python -m pytest tests/test_naver_search.py -q` → FAIL
+- [x] **Step 3: Implement** `_scrape_complex_search(query) -> dict | None` (기존 `_scrape_listings`처럼 `_make_page`, `complexSearch.naver` 응답 가로채기, finally에서 context close) + 위 두 함수.
+- [x] **Step 4: Run** 전체 pytest → PASS. 그리고 수동 확인: `python -c "...search_complexes('녹번')"` 가 힐스테이트녹번(111964) 포함.
+- [x] **Step 5: Commit** `feat: Naver complex search`
 
 ### Task 3: 실거래가 이름 후보 (`public_data`)
 
@@ -99,7 +99,7 @@
   - 자동 결정: 같은 동·같은 건축년도 이름이 1개 이상이고 그 이름이 **모두** 유사하면 `auto=True`, `selected`=그 이름들. 아니면 `auto=False`, `selected`=같은 년도이면서 유사한 이름들(미리 체크용).
   - 유사 판정(빌더 재량, 아래 테스트 통과 필수): 공백·괄호와 괄호 안·"아파트"·끝의 "단지"/"차" 제거 후 한쪽이 다른 쪽을 포함하거나 공통 글자 비율 ≥ 0.6.
 
-- [ ] **Step 1: Write failing tests** (헬퍼 `_tx(name, dong, year, n)` 로 n건 생성)
+- [x] **Step 1: Write failing tests** (헬퍼 `_tx(name, dong, year, n)` 로 n건 생성)
   - `test_multi_name_complex_auto`: 관악드림(동아)·관악드림(삼성) 2003, 관악푸르지오 2004, 모두 같은 동 / naver "관악드림타운", 2003 → `auto True`, `selected == ["관악드림(동아)", "관악드림(삼성)"]`(건수순).
   - `test_suffix_difference_auto`: "동아3차" 1995 / naver "염창동아3차", 1995 → auto, `["동아3차"]`.
   - `test_exact_name_auto`: "DMC우방" / naver "DMC우방" → auto.
@@ -108,10 +108,10 @@
   - `test_no_candidates`: `[]` → `{"auto": False, "selected": [], "candidates": []}`.
   - `test_find_raises_when_api_down`: `requests.get`이 항상 예외 → `TransactionsUnavailable`.
   - `test_find_uses_12_months`: FakeAPI 호출 수 == 12.
-- [ ] **Step 2: Run** → FAIL
-- [ ] **Step 3: Implement**
-- [ ] **Step 4: Run** 전체 pytest → PASS
-- [ ] **Step 5: Commit** `feat: RTMS name candidates for new apartments`
+- [x] **Step 2: Run** → FAIL
+- [x] **Step 3: Implement**
+- [x] **Step 4: Run** 전체 pytest → PASS
+- [x] **Step 5: Commit** `feat: RTMS name candidates for new apartments`
 
 ### Task 4: API 엔드포인트
 
@@ -130,7 +130,7 @@
   - `apartments.make_config(complex: dict, search_names: list[str] | None, build_year: str | None) -> tuple[str, dict]` — `search_names`가 비었거나 None이면 `[complex["name"]]`, `note`용으로 호출부가 "실거래가 이름을 못 찾았어요 — 거래가 생기면 표시돼요" 사용. `search_build_year`는 인자로 준 경우만. `info = {address, totalHouseholdCount: households, useApproveYmd: moveinYm, builder, areas: sizeRange + "㎡"}`, `dong`/`gu`/`lawd_cd`/`search_dong`은 검색 항목의 `dong`/`gu`/`lawdCd`/`dong`, `photo_url = photoUrl`, `added_at` = 현재 ISO 시각.
   - 검색 결과 보관: `app._recent_search: dict[complexNo, (expires_at, item)]`, TTL 600초, 만료면 `search_complexes(query)`로 재조회.
 
-- [ ] **Step 1: Write failing tests** (`search_complexes`, `find_name_candidates`, `start_manual_refresh`는 monkeypatch)
+- [x] **Step 1: Write failing tests** (`search_complexes`, `find_name_candidates`, `start_manual_refresh`는 monkeypatch)
   - `test_search_marks_existing`: 결과에 111964 → `existingId == "hillstate-nokbun"`.
   - `test_add_flow`: search → candidates(auto) → POST → 201, `apartment.custom is True`, `GET /api/apartments`에 포함, `photoUrl` 채워짐, `start_manual_refresh`가 새 id로 호출됨.
   - `test_add_double_submit`: 같은 POST 두 번 → 두 번째 200, 같은 id, 목록에 하나.
@@ -140,10 +140,10 @@
   - `test_candidates_api_down`: `TransactionsUnavailable` → 503.
   - `test_limit_409`, `test_unknown_complex_400`.
   - `test_delete`: 추가 → 즐겨찾기 PUT → DELETE 200 → `/api/favorites`에서 빠짐, `/api/apartments`에서 빠짐. config 단지 403, 없는 id 404.
-- [ ] **Step 2: Run** → FAIL
-- [ ] **Step 3: Implement**
-- [ ] **Step 4: Run** 전체 pytest → PASS
-- [ ] **Step 5: Commit** `feat: apartment search/add/delete API`
+- [x] **Step 2: Run** → FAIL
+- [x] **Step 3: Implement**
+- [x] **Step 4: Run** 전체 pytest → PASS
+- [x] **Step 5: Commit** `feat: apartment search/add/delete API`
 
 ### Task 5: 프론트엔드 (검색 시트·이름 확인·삭제·사진)
 
@@ -160,13 +160,13 @@
   - Dashboard: 헤더 "비교" 옆 "+ 추가" 버튼(비교 모드에서는 숨김). `onAdded` → 목록에 추가, 새 단지의 구로 `guFilter` 설정 후 선택, note를 기존 `refreshNote`로 표시하고 기존 새로고침 폴링(`fetchRefreshStatus`)을 그 단지로 시작. `onExisting` → 그 단지 선택. 삭제 → `window.confirm` → `deleteApartment` → 목록에서 제거 → 첫 단지 선택.
   - 시트 화면: 스펙 6.5 스케치대로. 상태: 입력/검색 중/결과 없음("검색 결과가 없어요")/확인 단계(체크박스 + "해당 없음")/추가 중/에러 메시지. "이미 있음" 항목은 누르면 `onExisting`.
 
-- [ ] **Step 1: Implement** 위 Interfaces.
-- [ ] **Step 2: Run** `npx eslint .` → 0 problems, `npm test` → PASS, `npx vite build --outDir <scratch>` → 성공.
-- [ ] **Step 3: Browser verify** (backend는 `RUN_SCHEDULER=0`, `PUBLIC_DATA_VERIFY_SSL=0`): "녹번" 검색 → 힐스테이트녹번 "이미 있음" → 누르면 그 단지 이동 / 목록에 없는 단지 하나 검색·추가 → 자동 또는 확인 단계 → 새 구 칩·단지 선택·수집 진행 표시 / 그 단지 즐겨찾기 후 삭제 → 첫 단지 이동, 즐겨찾기 칩에서 빠짐 / 오피스텔만 나오는 검색어 → "검색 결과가 없어요". 콘솔 에러 없음. 스크린샷.
-- [ ] **Step 4: Commit** `feat: add/delete apartments from the app`
+- [x] **Step 1: Implement** 위 Interfaces.
+- [x] **Step 2: Run** `npx eslint .` → 0 problems, `npm test` → PASS, `npx vite build --outDir <scratch>` → 성공.
+- [x] **Step 3: Browser verify** (backend는 `RUN_SCHEDULER=0`, `PUBLIC_DATA_VERIFY_SSL=0`): "녹번" 검색 → 힐스테이트녹번 "이미 있음" → 누르면 그 단지 이동 / 목록에 없는 단지 하나 검색·추가 → 자동 또는 확인 단계 → 새 구 칩·단지 선택·수집 진행 표시 / 그 단지 즐겨찾기 후 삭제 → 첫 단지 이동, 즐겨찾기 칩에서 빠짐 / 오피스텔만 나오는 검색어 → "검색 결과가 없어요". 콘솔 에러 없음. 스크린샷.
+- [x] **Step 4: Commit** `feat: add/delete apartments from the app`
 
 ### Task 6: 마무리
 
-- [ ] **Step 1:** `PROJECT_STRUCTURE.md`(git 미추적 — 수정만, 커밋 안 함)의 API 표에 새 엔드포인트 4개, 5절에 "화면에서 추가한 단지는 Redis `custom_apartments`에 저장" 한 줄 추가.
-- [ ] **Step 2: Run** backend 전체 pytest, frontend lint·test·build 모두 통과 확인.
-- [ ] **Step 3: Commit** 플랜 문서 체크 상태 `docs: mark add-apartment plan done`
+- [x] **Step 1:** `PROJECT_STRUCTURE.md`(git 미추적 — 수정만, 커밋 안 함)의 API 표에 새 엔드포인트 4개, 5절에 "화면에서 추가한 단지는 Redis `custom_apartments`에 저장" 한 줄 추가.
+- [x] **Step 2: Run** backend 전체 pytest, frontend lint·test·build 모두 통과 확인.
+- [x] **Step 3: Commit** 플랜 문서 체크 상태 `docs: mark add-apartment plan done`
