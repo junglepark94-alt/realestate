@@ -72,7 +72,16 @@ function Dashboard() {
   const [addOpen, setAddOpen] = useState(false);
   // 실거래 텔레그램 알림 { configured, ids }
   const [alertState, setAlertState] = useState({ configured: false, ids: [] });
-  const [alertBusy, setAlertBusy] = useState(false);
+  const [alertBusy, setAlertBusy] = useState(null); // 설정 중인 단지 id
+  const [alertNote, setAlertNote] = useState(null); // { aptId, text, error }
+  const alertNoteTimer = useRef(null);
+
+  const showAlertNote = (note) => {
+    clearTimeout(alertNoteTimer.current);
+    setAlertNote(note);
+    alertNoteTimer.current = setTimeout(() => setAlertNote(null), note.error ? 8000 : 4000);
+  };
+  useEffect(() => () => clearTimeout(alertNoteTimer.current), []);
 
   useEffect(() => {
     fetchAlerts().then(setAlertState).catch(() => {});
@@ -81,15 +90,19 @@ function Dashboard() {
   const toggleAlert = async (apt) => {
     if (alertBusy) return;
     const on = !alertState.ids.includes(apt.id);
-    setAlertBusy(true);
+    setAlertNote(null);
+    setAlertBusy(apt.id);
     try {
       const ids = await setAlert(apt.id, on);
       setAlertState((s) => ({ ...s, ids }));
-      if (on) window.alert(`'${apt.name}'에 새 실거래가 신고되면 텔레그램으로 알려드려요`);
+      showAlertNote({
+        aptId: apt.id,
+        text: on ? '텔레그램으로 확인 메시지를 보냈어요' : '알림을 껐어요',
+      });
     } catch (err) {
-      window.alert(err.message);
+      showAlertNote({ aptId: apt.id, text: err.message, error: true });
     } finally {
-      setAlertBusy(false);
+      setAlertBusy(null);
     }
   };
 
@@ -453,6 +466,8 @@ function Dashboard() {
             alertsConfigured={alertState.configured}
             alertOn={alertState.ids.includes(selected.id)}
             onToggleAlert={() => toggleAlert(selected)}
+            alertBusy={alertBusy === selected.id}
+            alertNote={alertNote?.aptId === selected.id ? alertNote : null}
           />
 
           {collectingThis && (

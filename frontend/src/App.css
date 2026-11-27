@@ -1854,3 +1854,27 @@ tbody tr:last-child td {
   font-weight: 600;
   vertical-align: middle;
 }
+
+.alert-toggle.busy {
+  filter: none;
+  opacity: 1;
+  cursor: default;
+  animation: bell-ring 0.9s ease-in-out infinite;
+}
+
+@keyframes bell-ring {
+  0%, 100% { transform: rotate(0); }
+  20% { transform: rotate(14deg); }
+  40% { transform: rotate(-12deg); }
+  60% { transform: rotate(8deg); }
+  80% { transform: rotate(-4deg); }
+}
+
+.alert-note {
+  align-self: center;
+  font-size: 12px;
+  color: var(--primary);
+  white-space: nowrap;
+}
+
+.alert-note.error { color: #f04452; }
