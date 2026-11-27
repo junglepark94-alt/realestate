@@ -1,0 +1,126 @@
+import logging
+from datetime import date
+
+import pytest
+
+import alerts
+
+TOKEN = "123456:SECRET-TOKEN"
+
+
+def _tx(d, price=120000, floor="5", area=84.9):
+    return {"date": d, "price": price, "floor": floor, "area": area}
+
+
+BASE = [_tx("2026-09-01"), _tx("2026-10-01", 125000, "8"), _tx("2025-01-01", 100000, "3", 59.5)]
+
+
+@pytest.fixture
+def tg(monkeypatch):
+    """Configure Telegram and capture sent texts. tg['fail'] = True makes sends fail."""
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", TOKEN)
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", "999")
+    state = {"sent": [], "fail": False}
+
+    def post(url, json=None, timeout=None):
+        if state["fail"]:
+            raise ConnectionError(f"failed to reach {url}")
+        assert url == f"https://api.telegram.org/bot{TOKEN}/sendMessage"
+        assert json["chat_id"] == "999"
+        state["sent"].append(json["text"])
+
+        class R:
+            def raise_for_status(self):
+                pass
+        return R()
+
+    monkeypatch.setattr(alerts.requests, "post", post)
+    return state
+
+
+def test_not_configured(monkeypatch):
+    monkeypatch.delenv("TELEGRAM_BOT_TOKEN", raising=False)
+    monkeypatch.delenv("TELEGRAM_CHAT_ID", raising=False)
+    assert alerts.is_configured() is False
+    assert alerts.check("t", "테스트단지", BASE)["sent"] is False
+
+
+def test_area_label():
+    assert alerts.area_label(84.9) == "113㎡(34평)"
+    assert alerts.area_label(59.5) == "80㎡(24평)"
+    assert alerts.area_label(0) == ""
+
+
+def test_enable_baselines_and_confirms(tg):
+    alerts.enable("t", "테스트단지", BASE)
+    assert tg["sent"] == ["🔔 테스트단지 실거래 알림을 켰어요"]
+    assert alerts.enabled_ids() == ["t"]
+    r = alerts.check("t", "테스트단지", BASE)
+    assert r["new"] == [] and len(tg["sent"]) == 1
+
+
+def test_new_deal_message(tg):
+    alerts.enable("t", "테스트단지", BASE)
+    new = _tx("2026-11-13", 134000, "12", 84.9)
+    r = alerts.check("t", "테스트단지", BASE + [new])
+    assert r["new"] == [new] and r["sent"] is True
+    assert tg["sent"][-1] == "🏠 테스트단지 새 실거래\n26.11.13 · 113㎡(34평) · 12층 · 13.4억"
+    alerts.check("t", "테스트단지", BASE + [new])
+    assert len(tg["sent"]) == 2  # 같은 거래는 다시 안 보냄
+
+
+def test_identical_twin_deals(tg):
+    alerts.enable("t", "테스트단지", BASE)
+    twin = _tx("2026-11-20", 130000, "7")
+    r = alerts.check("t", "테스트단지", BASE + [twin, dict(twin)])
+    assert len(r["new"]) == 2
+    assert tg["sent"][-1].count("26.11.20") == 2
+
+
+def test_cancelled_recent_only(tg):
+    alerts.enable("t", "테스트단지", BASE)
+    remaining = [BASE[0]]  # 2026-10-01(최근)과 2025-01-01(오래됨)이 사라짐
+    r = alerts.check("t", "테스트단지", remaining, today=date(2026, 11, 27))
+    assert r["cancelled"] == [BASE[1]]
+    assert tg["sent"][-1] == "❌ 테스트단지 해제된 거래\n26.10.01 · 113㎡(34평) · 8층 · 12.5억"
+    assert alerts.check("t", "테스트단지", remaining, today=date(2026, 11, 27))["cancelled"] == []
+
+
+def test_empty_list_skips(tg):
+    alerts.enable("t", "테스트단지", BASE)
+    r = alerts.check("t", "테스트단지", [])
+    assert r["cancelled"] == [] and len(tg["sent"]) == 1
+    assert alerts.check("t", "테스트단지", BASE)["new"] == []  # 본 것 유지
+
+
+def test_send_failure_retries_next_time(tg):
+    alerts.enable("t", "테스트단지", BASE)
+    new = _tx("2026-11-13", 134000, "12")
+    tg["fail"] = True
+    assert alerts.check("t", "테스트단지", BASE + [new])["sent"] is False
+    tg["fail"] = False
+    r = alerts.check("t", "테스트단지", BASE + [new])
+    assert r["new"] == [new] and r["sent"] is True
+
+
+def test_enable_send_failure_does_not_enable(tg):
+    tg["fail"] = True
+    with pytest.raises(alerts.AlertSendError):
+        alerts.enable("t", "테스트단지", BASE)
+    assert alerts.enabled_ids() == []
+
+
+def test_disable(tg):
+    alerts.enable("t", "테스트단지", BASE)
+    alerts.disable("t")
+    assert alerts.enabled_ids() == []
+    assert alerts.check("t", "테스트단지", BASE + [_tx("2026-11-13")])["sent"] is False
+
+
+def test_token_redacted(tg, caplog):
+    tg["fail"] = True
+    with caplog.at_level(logging.DEBUG):
+        with pytest.raises(alerts.AlertSendError) as e:
+            alerts.send_telegram("hi")
+    assert TOKEN not in str(e.value)
+    assert TOKEN not in caplog.text

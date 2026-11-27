@@ -1,0 +1,172 @@
+"""Telegram alerts for new 실거래 on apartments the family turned 🔔 on for.
+
+Setup: TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID env vars (see docs/telegram-alerts.md).
+The bot token is a secret: it never appears in logs, responses or exception text.
+
+RTMS deals have no id, so a deal is identified by date|price|floor|area. Seen
+deals are kept as a list (a multiset) so two identical deals still count as two.
+"""
+
+import logging
+import os
+import threading
+from collections import Counter
+from datetime import date
+
+from dateutil.relativedelta import relativedelta
+import requests
+
+import cache
+
+logger = logging.getLogger(__name__)
+
+ALERTS_KEY = "alerts"
+CANCEL_WINDOW_MONTHS = 6  # 이보다 오래된 거래가 사라지면 24개월 창에서 빠진 것으로 본다
+
+_lock = threading.Lock()
+
+# 전용면적 → 공급면적(㎡) 대표값 (프론트 utils/areaType.js와 같은 표)
+_TYPES = [(42, 52), (52, 66), (65, 80), (78, 99), (92, 113), (120, 151), (145, 178)]
+_LARGEST_SUPPLY = 198
+
+
+class AlertSendError(Exception):
+    pass
+
+
+def _token() -> str:
+    return os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+
+
+def _chat_id() -> str:
+    return os.environ.get("TELEGRAM_CHAT_ID", "").strip()
+
+
+def is_configured() -> bool:
+    return bool(_token() and _chat_id())
+
+
+def _redact(text) -> str:
+    text = str(text)
+    token = _token()
+    return text.replace(token, "***") if token else text
+
+
+def send_telegram(text: str) -> None:
+    token = _token()
+    try:
+        resp = requests.post(
+            f"https://api.telegram.org/bot{token}/sendMessage",
+            json={"chat_id": _chat_id(), "text": text},
+            timeout=10,
+        )
+        resp.raise_for_status()
+    except Exception as e:
+        msg = _redact(f"{type(e).__name__}: {e}")
+        logger.warning(f"[alerts] Telegram send failed: {msg}")
+        raise AlertSendError(msg) from None
+
+
+def deal_key(tx: dict) -> str:
+    return f"{tx.get('date')}|{tx.get('price')}|{tx.get('floor')}|{tx.get('area')}"
+
+
+def area_label(area) -> str:
+    try:
+        a = float(area)
+    except (TypeError, ValueError):
+        return ""
+    if a <= 0:
+        return ""
+    supply = next((s for limit, s in _TYPES if a <= limit), _LARGEST_SUPPLY)
+    return f"{supply}㎡({round(supply / 3.3058)}평)"
+
+
+def _deal_line(tx: dict) -> str:
+    d = str(tx.get("date", ""))[2:].replace("-", ".")
+    return f"{d} · {area_label(tx.get('area'))} · {tx.get('floor')}층 · {tx.get('price', 0) / 10000:.1f}억"
+
+
+def _read_ids() -> list[str]:
+    data = cache.read_json(ALERTS_KEY) or {}
+    return list(data.get("ids", []))
+
+
+def _seen_key(apt_id: str) -> str:
+    return f"alert_seen_{apt_id}"
+
+
+def enabled_ids() -> list[str]:
+    return _read_ids()
+
+
+def enable(apt_id: str, name: str, transactions: list[dict]) -> None:
+    """Turn alerts on: current deals become 'seen', then send a confirmation.
+
+    If the confirmation can't be sent, alerts stay off (AlertSendError)."""
+    with _lock:
+        send_telegram(f"🔔 {name} 실거래 알림을 켰어요")
+        cache.write_json(_seen_key(apt_id), {"keys": [deal_key(t) for t in transactions]})
+        ids = _read_ids()
+        if apt_id not in ids:
+            ids.append(apt_id)
+        cache.write_json(ALERTS_KEY, {"ids": ids})
+
+
+def disable(apt_id: str) -> None:
+    with _lock:
+        cache.write_json(ALERTS_KEY, {"ids": [i for i in _read_ids() if i != apt_id]})
+        cache.delete_json(_seen_key(apt_id))
+
+
+def check(apt_id: str, name: str, transactions: list[dict], today: date | None = None) -> dict:
+    """Compare freshly fetched deals with what was seen; send new/cancelled ones."""
+    result = {"new": [], "cancelled": [], "sent": False}
+    if not is_configured() or apt_id not in _read_ids():
+        return result
+    with _lock:
+        seen = Counter((cache.read_json(_seen_key(apt_id)) or {}).get("keys", []))
+        if not transactions and seen:
+            return result  # 실거래 조회 실패로 보이는 빈 목록 — 해제로 오인하지 않음
+
+        current = Counter(deal_key(t) for t in transactions)
+        added = current - seen
+        new = []
+        for t in transactions:
+            k = deal_key(t)
+            if added[k] > 0:
+                added[k] -= 1
+                new.append(t)
+
+        cutoff = ((today or date.today()) - relativedelta(months=CANCEL_WINDOW_MONTHS)).isoformat()
+        cancelled = []
+        for k, n in (seen - current).items():
+            d, price, floor, area = (k.split("|") + ["", "", "", ""])[:4]
+            if d >= cutoff:
+                tx = {"date": d, "price": _num(price), "floor": floor, "area": _num(area)}
+                cancelled.extend(dict(tx) for _ in range(n))
+
+        messages = []
+        if new:
+            messages.append("\n".join([f"🏠 {name} 새 실거래"] + [_deal_line(t) for t in new]))
+        if cancelled:
+            messages.append("\n".join([f"❌ {name} 해제된 거래"] + [_deal_line(t) for t in cancelled]))
+        try:
+            for m in messages:
+                send_telegram(m)
+        except AlertSendError:
+            return result  # 본 것을 갱신하지 않음 → 다음 갱신 때 다시 시도
+
+        cache.write_json(_seen_key(apt_id), {"keys": list(current.elements())})
+        result.update(new=new, cancelled=cancelled, sent=bool(messages))
+        if messages:
+            logger.info(f"[alerts] {apt_id}: sent {len(new)} new, {len(cancelled)} cancelled")
+        return result
+
+
+def _num(s):
+    try:
+        f = float(s)
+        return int(f) if f.is_integer() else f
+    except (TypeError, ValueError):
+        return s
