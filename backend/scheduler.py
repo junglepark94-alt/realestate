@@ -63,7 +63,9 @@ def refresh_all() -> bool:
         logger.info("[scheduler] === Starting full data refresh ===")
         start = time.time()
 
-        for apt_id in APARTMENTS:
+        for apt_id in list(APARTMENTS):
+            if apt_id not in APARTMENTS:  # 갱신 도중 화면에서 삭제됨
+                continue
             # Transactions (public API) run alongside the listings scrape (Naver)
             tx_thread = threading.Thread(target=_refresh_transactions, args=(apt_id,))
             tx_thread.start()

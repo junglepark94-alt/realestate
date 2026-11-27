@@ -112,6 +112,20 @@ def write_json(key: str, data: dict) -> None:
         raise
 
 
+def delete_json(key: str) -> None:
+    """Remove a value by logical key (no error if it doesn't exist)."""
+    r = _get_redis()
+    if r is not None:
+        try:
+            r.delete(_KEY_PREFIX + key)
+        except Exception as e:
+            logger.warning(f"[cache] Redis delete failed for {key}: {e}")
+    try:
+        (CACHE_DIR / f"{key}.json").unlink()
+    except FileNotFoundError:
+        pass
+
+
 def acquire_lock(name: str, ttl_seconds: int = 3600) -> bool:
     """Best-effort distributed lock (Redis SET NX EX).
 

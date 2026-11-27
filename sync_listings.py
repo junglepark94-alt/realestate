@@ -22,6 +22,7 @@ import requests
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "backend"))
 from config import APARTMENTS  # noqa: E402
+import apartments  # noqa: E402
 from services.naver_land import close_browser, fetch_listings  # noqa: E402
 
 RAILWAY_URL = os.environ.get("RAILWAY_URL", "").rstrip("/")
@@ -48,6 +49,7 @@ def main(argv: list[str]) -> int:
         print("  set SYNC_KEY=your-secret-key")
         return 1
 
+    apartments.load_custom()  # 화면에서 추가한 단지도 포함 (서버와 같은 Redis를 쓸 때)
     unknown = [a for a in argv if a not in APARTMENTS]
     if unknown:
         print(f"모르는 단지 id: {', '.join(unknown)}")

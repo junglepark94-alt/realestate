@@ -48,7 +48,7 @@ def _recent_deal_price(apt_id):
 @app.route("/api/apartments")
 def apartments():
     result = []
-    for apt_id, apt in APARTMENTS.items():
+    for apt_id, apt in list(APARTMENTS.items()):
         try:
             info = get_complex_info(apt_id)
         except Exception as e:
@@ -183,6 +183,10 @@ def serve_frontend(path):
 # --workers 1. If you scale to multiple workers, set RUN_SCHEDULER=0 on all but
 # one (refresh_all also takes a cross-process lock as a safety net). See
 # scheduler.py.
+# 화면에서 추가한 단지를 스케줄러가 돌기 전에 목록에 합친다
+import apartments as _apartments  # noqa: E402
+_apartments.load_custom()
+
 if os.environ.get("RUN_SCHEDULER", "1") not in ("0", "false", "False"):
     from scheduler import start_scheduler
     start_scheduler()

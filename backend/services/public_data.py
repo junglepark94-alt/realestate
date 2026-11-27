@@ -109,7 +109,7 @@ def _matches(item: dict, cfg: dict) -> bool:
 def _district_configs(apt_config: dict) -> list[dict]:
     """All tracked apartments in the same 구 (so one cached month serves them all)."""
     lawd_cd = apt_config["lawd_cd"]
-    cfgs = [a for a in APARTMENTS.values() if a.get("lawd_cd") == lawd_cd]
+    cfgs = [a for a in list(APARTMENTS.values()) if a.get("lawd_cd") == lawd_cd]
     if apt_config not in cfgs:
         cfgs.append(apt_config)
     return cfgs
