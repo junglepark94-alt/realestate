@@ -41,3 +41,10 @@ export const deleteApartment = (id) => withError(api.delete(`/apartments/${id}`)
 
 // 화면에서 추가한 단지 수와 상한 { custom, max }
 export const fetchAddLimits = () => api.get('/apartments/limits').then(r => r.data);
+
+// 실거래 텔레그램 알림(🔔): { configured, ids }
+export const fetchAlerts = () => api.get('/alerts').then(r => r.data);
+
+export const setAlert = (aptId, on) =>
+  withError(api.request({ url: `/alerts/${aptId}`, method: on ? 'put' : 'delete', timeout: 30000 })
+    .then(r => r.data.ids));

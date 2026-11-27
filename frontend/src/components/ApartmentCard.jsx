@@ -3,6 +3,7 @@ import { areasWithPyeong, supplyRangeLabel } from '../utils/areaType';
 
 function ApartmentCard({
   apartment, dealCount, leaseCount, listingsLoading, isFavorite, onToggleFavorite, onDelete,
+  alertsConfigured, alertOn, onToggleAlert,
 }) {
   const info = apartment.naverInfo;
   const photo = apartment.photoUrl || `/apt/${apartment.id}.jpg`;
@@ -23,6 +24,18 @@ function ApartmentCard({
           >
             {isFavorite ? '★' : '☆'}
           </button>
+          {alertsConfigured && (
+            <button
+              type="button"
+              className={`alert-toggle ${alertOn ? 'on' : ''}`}
+              onClick={onToggleAlert}
+              aria-pressed={alertOn}
+              aria-label={alertOn ? '실거래 알림 끄기' : '실거래 알림 켜기'}
+              title={alertOn ? '실거래 알림 끄기' : '새 실거래를 텔레그램으로 알림'}
+            >
+              🔔
+            </button>
+          )}
           <span className="apt-location">{apartment.gu} {apartment.dong}</span>
           {onDelete && (
             <button type="button" className="apt-delete" onClick={onDelete}>삭제</button>

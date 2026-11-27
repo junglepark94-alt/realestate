@@ -3,7 +3,7 @@ import {
 } from 'react';
 import {
   fetchApartments, fetchTransactions, fetchListings, startRefresh, fetchRefreshStatus,
-  deleteApartment,
+  deleteApartment, fetchAlerts, setAlert,
 } from '../api';
 import useDragScroll from '../hooks/useDragScroll';
 import useFavorites from '../hooks/useFavorites';
@@ -70,6 +70,28 @@ function Dashboard() {
   // Compare mode
   const [compareMode, setCompareMode] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
+  // 실거래 텔레그램 알림 { configured, ids }
+  const [alertState, setAlertState] = useState({ configured: false, ids: [] });
+  const [alertBusy, setAlertBusy] = useState(false);
+
+  useEffect(() => {
+    fetchAlerts().then(setAlertState).catch(() => {});
+  }, []);
+
+  const toggleAlert = async (apt) => {
+    if (alertBusy) return;
+    const on = !alertState.ids.includes(apt.id);
+    setAlertBusy(true);
+    try {
+      const ids = await setAlert(apt.id, on);
+      setAlertState((s) => ({ ...s, ids }));
+      if (on) window.alert(`'${apt.name}'에 새 실거래가 신고되면 텔레그램으로 알려드려요`);
+    } catch (err) {
+      window.alert(err.message);
+    } finally {
+      setAlertBusy(false);
+    }
+  };
 
   const {
     favorites, toggleFavorite, favoritesReady, refreshFavorites,
@@ -428,6 +450,9 @@ function Dashboard() {
             isFavorite={favorites.includes(selected.id)}
             onToggleFavorite={() => toggleFavorite(selected.id)}
             onDelete={selected.custom ? () => handleDelete(selected) : undefined}
+            alertsConfigured={alertState.configured}
+            alertOn={alertState.ids.includes(selected.id)}
+            onToggleAlert={() => toggleAlert(selected)}
           />
 
           {collectingThis && (
