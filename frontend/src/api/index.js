@@ -22,3 +22,19 @@ export const fetchRefreshStatus = (aptId) => api.get(`/refresh/${aptId}`).then(r
 
 export const fetchListings = (aptId) =>
   api.get(`/listings/${aptId}`, { timeout: 30000 }).then(r => r.data);
+
+// 단지 추가 (화면에서 검색 → 실거래가 이름 확인 → 추가). 에러 응답의 error 문구를 그대로 던진다.
+const errorText = (e) => e?.response?.data?.error || '잠시 뒤 다시 시도해 주세요';
+const withError = (p) => p.catch((e) => { throw new Error(errorText(e)); });
+
+export const searchComplexes = (q) =>
+  withError(api.get('/apartments/search', { params: { q }, timeout: 40000 }).then(r => r.data.results));
+
+export const fetchNameCandidates = (complexNo, query) =>
+  withError(api.post('/apartments/candidates', { complexNo, query }, { timeout: 60000 }).then(r => r.data));
+
+export const addApartment = (complexNo, query, searchNames, buildYear) =>
+  withError(api.post('/apartments', { complexNo, query, searchNames, buildYear }, { timeout: 60000 })
+    .then(r => r.data));
+
+export const deleteApartment = (id) => withError(api.delete(`/apartments/${id}`).then(r => r.data));

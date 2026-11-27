@@ -1595,3 +1595,152 @@ tbody tr:last-child td {
     padding: 14px;
   }
 }
+
+/* ===== 단지 추가 ===== */
+.header-actions {
+  display: flex;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+
+.apt-delete {
+  align-self: center;
+  margin-left: auto;
+  padding: 4px 10px;
+  border: 1px solid var(--border, #e5e8eb);
+  border-radius: 8px;
+  background: none;
+  color: var(--text);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.apt-delete:hover {
+  color: #f04452;
+  border-color: #f04452;
+}
+
+.add-sheet-overlay {
+  align-items: flex-start;
+  padding-top: 10vh;
+}
+
+.add-sheet {
+  max-width: 440px;
+  max-height: 80vh;
+  overflow-y: auto;
+}
+
+.add-search {
+  display: flex;
+  gap: 8px;
+}
+
+.add-search input {
+  flex: 1;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border, #e5e8eb);
+  border-radius: 10px;
+  font-size: 15px;
+  color: var(--text-h);
+  background: var(--surface);
+}
+
+.add-search button,
+.add-result-btn,
+.add-done,
+.add-back {
+  flex: 0 0 auto;
+  padding: 8px 14px;
+  border: none;
+  border-radius: 10px;
+  background: var(--primary);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.add-search button:disabled,
+.add-result-btn:disabled,
+.add-done:disabled,
+.add-back:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.add-result-btn.existing,
+.add-back {
+  background: var(--primary-light);
+  color: var(--primary);
+}
+
+.add-hint,
+.add-error {
+  margin: 10px 0 0;
+  font-size: 13px;
+}
+
+.add-hint { color: var(--text); }
+.add-error { color: #f04452; }
+
+.add-results,
+.add-candidates {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+}
+
+.add-result {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 0;
+  border-top: 1px solid var(--border, #f2f4f6);
+}
+
+.add-result-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.add-result-text strong {
+  font-size: 14px;
+  color: var(--text-h);
+}
+
+.add-result-text span {
+  font-size: 12px;
+  color: var(--text);
+}
+
+.add-confirm-lead {
+  margin: 0 0 4px;
+}
+
+.add-candidates li label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 0;
+  font-size: 14px;
+  color: var(--text-h);
+  cursor: pointer;
+}
+
+.add-candidates small {
+  margin-left: auto;
+  color: var(--text);
+  font-size: 12px;
+}
+
+.add-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 14px;
+}

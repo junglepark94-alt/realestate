@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  getAreaType, toPyeong, supplyLabel, areaLabel, areasWithPyeong, extractAreaTypes,
+  getAreaType, toPyeong, supplyLabel, areaLabel, areasWithPyeong, extractAreaTypes, supplyRangeLabel,
 } from './areaType';
 
 describe('getAreaType', () => {
@@ -32,6 +32,11 @@ describe('labels', () => {
   it('config 면적 문자열 변환', () => {
     expect(areasWithPyeong('59㎡, 84㎡')).toBe('80㎡(24평), 113㎡(34평)');
     expect(areasWithPyeong('')).toBe('');
+  });
+  it('공급면적 범위 라벨 (네이버 검색으로 추가한 단지)', () => {
+    expect(supplyRangeLabel('66~152')).toBe('66~152㎡(20~46평)');
+    expect(supplyRangeLabel('84')).toBe('84㎡(25평)');
+    expect(supplyRangeLabel('')).toBe('');
   });
   it('면적 타입 추출은 중복 없이 정렬', () => {
     expect(extractAreaTypes([{ area: 84.9 }, { area: 59.9 }, { area: 84.1 }, { area: 0 }]))

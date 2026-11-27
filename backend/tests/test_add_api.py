@@ -79,7 +79,10 @@ def test_add_flow(client, setup):
     cfg = config.APARTMENTS["naver-90001"]
     assert cfg["lawd_cd"] == "99999" and cfg["search_dong"] == "새동"
     assert cfg["search_names"] == ["새단지푸르지오"] and cfg["search_build_year"] == "2010"
-    assert cfg["info"]["areas"] == "80~110㎡" and cfg["info"]["useApproveYmd"] == "2010.03"
+    # 네이버 범위는 공급면적이라 전용 기준 areas가 아닌 areasSupply로 둔다
+    assert cfg["info"]["areasSupply"] == "80~110" and cfg["info"]["areas"] == ""
+    assert cfg["info"]["useApproveYmd"] == "2010.03"
+    assert apt["naverInfo"]["areasSupply"] == "80~110"
     listed = {a["id"]: a for a in client.get("/api/apartments").get_json()}
     assert listed["naver-90001"]["custom"] is True
     assert listed["hillstate-nokbun"]["custom"] is False and listed["hillstate-nokbun"]["photoUrl"] is None

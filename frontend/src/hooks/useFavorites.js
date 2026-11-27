@@ -102,5 +102,7 @@ export default function useFavorites() {
     [favorites, apply, refresh]
   );
 
-  return { favorites, toggleFavorite, favoritesReady: ready.promise };
+  return {
+    favorites, toggleFavorite, favoritesReady: ready.promise, refreshFavorites: refresh,
+  };
 }

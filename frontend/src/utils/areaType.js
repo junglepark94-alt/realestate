@@ -75,3 +75,10 @@ export function extractAreaTypes(items, areaField = 'area') {
   }
   return [...types].sort((a, b) => Number(a) - Number(b));
 }
+
+/** 공급면적 범위 "66~152" → "66~152㎡(20~46평)" (네이버 검색으로 추가한 단지). */
+export function supplyRangeLabel(range) {
+  const nums = String(range || '').split('~').map((s) => Number(s.trim())).filter((n) => n > 0);
+  if (nums.length === 0) return '';
+  return `${nums.join('~')}㎡(${nums.map(toPyeong).join('~')}평)`;
+}

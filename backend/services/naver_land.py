@@ -226,6 +226,7 @@ def get_complex_info(apt_id: str) -> dict | None:
             "useApproveYmd": static.get("useApproveYmd", ""),
             "builder": static.get("builder", ""),
             "areas": static.get("areas", ""),
+            "areasSupply": static.get("areasSupply", ""),
             "complexNo": apt.get("complex_no", ""),
             "dealCount": 0,
             "leaseCount": 0,

@@ -1,8 +1,11 @@
 import { useState } from 'react';
-import { areasWithPyeong } from '../utils/areaType';
+import { areasWithPyeong, supplyRangeLabel } from '../utils/areaType';
 
-function ApartmentCard({ apartment, dealCount, leaseCount, listingsLoading, isFavorite, onToggleFavorite }) {
+function ApartmentCard({
+  apartment, dealCount, leaseCount, listingsLoading, isFavorite, onToggleFavorite, onDelete,
+}) {
   const info = apartment.naverInfo;
+  const photo = apartment.photoUrl || `/apt/${apartment.id}.jpg`;
   const [photoOpen, setPhotoOpen] = useState(false);
 
   return (
@@ -21,10 +24,13 @@ function ApartmentCard({ apartment, dealCount, leaseCount, listingsLoading, isFa
             {isFavorite ? '★' : '☆'}
           </button>
           <span className="apt-location">{apartment.gu} {apartment.dong}</span>
+          {onDelete && (
+            <button type="button" className="apt-delete" onClick={onDelete}>삭제</button>
+          )}
         </div>
         <img
           className="apt-photo"
-          src={`/apt/${apartment.id}.jpg`}
+          src={photo}
           alt={apartment.name}
           loading="lazy"
           onClick={() => setPhotoOpen(true)}
@@ -36,7 +42,7 @@ function ApartmentCard({ apartment, dealCount, leaseCount, listingsLoading, isFa
         <div className="photo-overlay" onClick={() => setPhotoOpen(false)}>
           <img
             className="photo-overlay-img"
-            src={`/apt/${apartment.id}.jpg`}
+            src={photo}
             alt={apartment.name}
             onClick={(e) => e.stopPropagation()}
           />
@@ -68,10 +74,10 @@ function ApartmentCard({ apartment, dealCount, leaseCount, listingsLoading, isFa
               <span className="value">{info.builder}</span>
             </div>
           )}
-          {info.areas && (
+          {(info.areas || info.areasSupply) && (
             <div className="apt-stat">
               <span className="label">면적</span>
-              <span className="value">{areasWithPyeong(info.areas)}</span>
+              <span className="value">{info.areasSupply ? supplyRangeLabel(info.areasSupply) : areasWithPyeong(info.areas)}</span>
             </div>
           )}
           <div className="apt-stat">

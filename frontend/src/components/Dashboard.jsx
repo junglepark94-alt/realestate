@@ -3,6 +3,7 @@ import {
 } from 'react';
 import {
   fetchApartments, fetchTransactions, fetchListings, startRefresh, fetchRefreshStatus,
+  deleteApartment,
 } from '../api';
 import useDragScroll from '../hooks/useDragScroll';
 import useFavorites from '../hooks/useFavorites';
@@ -11,6 +12,7 @@ import { monthlySummary } from '../utils/stats';
 import ApartmentCard from './ApartmentCard';
 import StatSummary from './StatSummary';
 import ListingTable from './ListingTable';
+import AddApartmentSheet from './AddApartmentSheet';
 import LoanSimulator from './LoanSimulator';
 
 // 최근 실거래가가 이 값(만원) 미만이면 '11억대 이하'로 보고 단지 칩을 강조
@@ -63,8 +65,11 @@ function Dashboard() {
 
   // Compare mode
   const [compareMode, setCompareMode] = useState(false);
+  const [addOpen, setAddOpen] = useState(false);
 
-  const { favorites, toggleFavorite, favoritesReady } = useFavorites();
+  const {
+    favorites, toggleFavorite, favoritesReady, refreshFavorites,
+  } = useFavorites();
 
   // Load apartment list
   useEffect(() => {
@@ -167,14 +172,14 @@ function Dashboard() {
     selectedAptRef.current = selectedApt;
   }, [selectedApt]);
 
-  const handleRefresh = useCallback(async () => {
-    const aptId = selectedAptRef.current;
-    if (!aptId || refreshingApt) return;
-    const note = (text) => setRefreshNote({ aptId, text });
-    setRefreshNote(null);
+  // 수집 진행을 기다렸다가 끝나면 화면 데이터만 조용히 교체.
+  // start: 수집을 시작(또는 상태 조회)하는 함수, baseNote: 끝난 뒤 남길 안내 문구
+  const runRefresh = useCallback(async (aptId, start, baseNote = null) => {
+    const note = (text) => setRefreshNote(text ? { aptId, text } : null);
+    note(baseNote);
     setRefreshingApt(aptId);
     try {
-      const res = await startRefresh(aptId);
+      const res = await start();
       if (res.result === 'cooldown') {
         note(`방금 새로고침했어요. ${Math.ceil(res.retryAfter / 60)}분 뒤에 다시 시도해 주세요`);
         return;
@@ -203,13 +208,56 @@ function Dashboard() {
           if (tx) setTxState({ aptId, data: tx });
         }
       }
-      if (!status.last?.ok) note('네이버에서 매물을 가져오지 못했어요 (기존 데이터 유지)');
+      if (!status.last?.ok) note(baseNote || '네이버에서 매물을 가져오지 못했어요 (기존 데이터 유지)');
     } catch {
       note('새로고침에 실패했어요');
     } finally {
       setRefreshingApt(null);
     }
-  }, [refreshingApt, applyListings]);
+  }, [applyListings]);
+
+  const handleRefresh = useCallback(() => {
+    const aptId = selectedAptRef.current;
+    if (!aptId || refreshingApt) return;
+    runRefresh(aptId, () => startRefresh(aptId));
+  }, [refreshingApt, runRefresh]);
+
+  // 단지 추가 완료: 목록에 넣고 그 단지로 이동, 첫 수집 진행을 따라간다
+  const handleAdded = useCallback((apt, note, refresh) => {
+    setAddOpen(false);
+    setApartments((prev) => (prev.some((a) => a.id === apt.id) ? prev : [...prev, apt]));
+    setGuFilter(apt.gu);
+    setSelectedApt(apt.id);
+    selectedAptRef.current = apt.id;
+    if (refresh === 'started' || refresh === 'running') {
+      runRefresh(apt.id, () => fetchRefreshStatus(apt.id), note);
+    } else {
+      setRefreshNote(note ? { aptId: apt.id, text: note } : null);
+    }
+  }, [runRefresh]);
+
+  const handleExisting = useCallback((id) => {
+    setAddOpen(false);
+    const apt = apartments.find((a) => a.id === id);
+    if (apt) setGuFilter(apt.gu);
+    setSelectedApt(id);
+  }, [apartments]);
+
+  const handleDelete = useCallback(async (apt) => {
+    if (!window.confirm(`'${apt.name}'을(를) 목록에서 삭제할까요?`)) return;
+    try {
+      await deleteApartment(apt.id);
+    } catch (err) {
+      window.alert(err.message);
+      return;
+    }
+    const rest = apartments.filter((a) => a.id !== apt.id);
+    setApartments(rest);
+    const first = rest.find((a) => a.gu === gus.find((g) => rest.some((r) => r.gu === g))) || rest[0];
+    setGuFilter(first ? first.gu : null);
+    setSelectedApt(first ? first.id : null);
+    refreshFavorites();
+  }, [apartments, gus, refreshFavorites]);
 
   // Extract available area types, excluding hidden ones
   const availableTypes = useMemo(() => {
@@ -279,12 +327,19 @@ function Dashboard() {
             <div className="brand-icon">D</div>
             <h1>종걸응경 협동조합</h1>
           </div>
+          <div className="header-actions">
+          {!compareMode && (
+            <button type="button" className="compare-toggle add-toggle" onClick={() => setAddOpen(true)}>
+              + 추가
+            </button>
+          )}
           <button
             className={`compare-toggle ${compareMode ? 'on' : ''}`}
             onClick={() => setCompareMode(!compareMode)}
           >
             {compareMode ? '돌아가기' : '비교'}
           </button>
+          </div>
         </div>
         <p className="subtitle">도윤집 마련 프로젝트</p>
       </header>
@@ -353,6 +408,7 @@ function Dashboard() {
             listingsLoading={listingsLoading}
             isFavorite={favorites.includes(selected.id)}
             onToggleFavorite={() => toggleFavorite(selected.id)}
+            onDelete={selected.custom ? () => handleDelete(selected) : undefined}
           />
 
           {/* Area type filter */}
@@ -402,6 +458,14 @@ function Dashboard() {
         </div>
       )}
       </>
+      )}
+
+      {addOpen && (
+        <AddApartmentSheet
+          onClose={() => setAddOpen(false)}
+          onAdded={handleAdded}
+          onExisting={handleExisting}
+        />
       )}
 
       <footer className="dashboard-footer">
