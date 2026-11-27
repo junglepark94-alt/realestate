@@ -9,6 +9,7 @@ removed while it runs.
 
 import logging
 import threading
+from datetime import datetime
 
 import cache
 from config import APARTMENTS
@@ -76,6 +77,33 @@ def add_custom(apt_id: str, cfg: dict) -> str:
         APARTMENTS[apt_id] = cfg
     logger.info(f"[apartments] Added {apt_id} ({cfg.get('name')})")
     return apt_id
+
+
+def make_config(complex: dict, search_names: list[str] | None,
+                build_year: str | None) -> tuple[str, dict]:
+    """Naver search item (naver_land.parse_complex_list) → (id, APARTMENTS entry)."""
+    cfg = {
+        "name": complex["name"],
+        "dong": complex["dong"],
+        "gu": complex["gu"],
+        "lawd_cd": complex["lawdCd"],
+        "complex_no": complex["complexNo"],
+        "search_names": list(search_names) if search_names else [complex["name"]],
+        "search_dong": complex["dong"],
+        "info": {
+            "address": complex["address"],
+            "totalHouseholdCount": complex["households"],
+            "useApproveYmd": complex["moveinYm"],
+            "builder": complex["builder"],
+            "areas": f"{complex['sizeRange']}㎡" if complex.get("sizeRange") else "",
+        },
+        "custom": True,
+        "photo_url": complex.get("photoUrl"),
+        "added_at": datetime.now().astimezone().isoformat(),
+    }
+    if build_year:
+        cfg["search_build_year"] = build_year
+    return f"naver-{complex['complexNo']}", cfg
 
 
 def remove_custom(apt_id: str) -> None:

@@ -7,7 +7,12 @@ from flask import Flask, jsonify, request, send_from_directory
 from flask_cors import CORS
 from config import APARTMENTS
 from services.public_data import get_transactions, get_monthly_summary
-from services.naver_land import get_complex_info, get_listings_with_meta, save_listings_cache
+from services.naver_land import (
+    get_complex_info, get_listings_with_meta, save_listings_cache, search_complexes,
+)
+from services.public_data import find_name_candidates, TransactionsUnavailable
+import apartments as apartments_store
+import time
 import cache
 
 logging.basicConfig(
@@ -45,26 +50,130 @@ def _recent_deal_price(apt_id):
     return None
 
 
+def _apartment_payload(apt_id, apt):
+    try:
+        info = get_complex_info(apt_id)
+    except Exception as e:
+        logging.error(f"get_complex_info({apt_id}) failed: {e}")
+        info = None
+    return {
+        "id": apt_id,
+        "name": apt["name"],
+        "dong": apt["dong"],
+        "gu": apt["gu"],
+        "complexNo": apt.get("complex_no"),
+        "hiddenAreaTypes": apt.get("hidden_area_types", []),
+        "recentPrice": _recent_deal_price(apt_id),
+        "naverInfo": info,
+        "custom": bool(apt.get("custom")),
+        "photoUrl": apt.get("photo_url"),
+    }
+
+
 @app.route("/api/apartments")
 def apartments():
-    result = []
-    for apt_id, apt in list(APARTMENTS.items()):
-        try:
-            info = get_complex_info(apt_id)
-        except Exception as e:
-            logging.error(f"get_complex_info({apt_id}) failed: {e}")
-            info = None
-        result.append({
-            "id": apt_id,
-            "name": apt["name"],
-            "dong": apt["dong"],
-            "gu": apt["gu"],
-            "complexNo": apt.get("complex_no"),
-            "hiddenAreaTypes": apt.get("hidden_area_types", []),
-            "recentPrice": _recent_deal_price(apt_id),
-            "naverInfo": info,
-        })
-    return jsonify(result)
+    return jsonify([_apartment_payload(i, a) for i, a in list(APARTMENTS.items())])
+
+
+# --- 화면에서 단지 추가 ---
+# 검색 결과를 잠시 보관해 두고 candidates/추가 때 다시 쓴다. 단지 정보는 클라이언트가
+# 보낸 값이 아니라 서버가 네이버에서 받은 값만 쓴다 (임의 lawd_cd 등 방지).
+SEARCH_TTL = 600  # seconds
+_recent_search: dict[str, tuple[float, dict]] = {}
+_search_lock = threading.Lock()
+
+
+def _remember_search(results):
+    expires = time.time() + SEARCH_TTL
+    with _search_lock:
+        for r in results:
+            _recent_search[r["complexNo"]] = (expires, r)
+
+
+def _lookup_complex(complex_no, query):
+    """Search item by complexNo: recent search first, else search `query` again."""
+    with _search_lock:
+        hit = _recent_search.get(str(complex_no))
+    if hit and hit[0] > time.time():
+        return hit[1]
+    if not query or len(query.strip()) < 2:
+        return None
+    results = search_complexes(query)
+    _remember_search(results)
+    return next((r for r in results if r["complexNo"] == str(complex_no)), None)
+
+
+@app.route("/api/apartments/search")
+def search_apartments():
+    q = request.args.get("q", "").strip()
+    if len(q) < 2:
+        return jsonify({"error": "검색어를 2자 이상 입력해 주세요"}), 400
+    try:
+        results = search_complexes(q)
+    except Exception as e:
+        logging.error(f"search_complexes({q}) failed: {e}")
+        return jsonify({"error": "잠시 뒤 다시 시도해 주세요"}), 503
+    _remember_search(results)
+    return jsonify({"results": [
+        {**r, "existingId": apartments_store.find_by_complex_no(r["complexNo"])} for r in results
+    ]})
+
+
+@app.route("/api/apartments/candidates", methods=["POST"])
+def apartment_candidates():
+    body = request.get_json(silent=True) or {}
+    complex_no = str(body.get("complexNo", ""))
+    existing = apartments_store.find_by_complex_no(complex_no)
+    if existing:
+        return jsonify({"existingId": existing})
+    item = _lookup_complex(complex_no, body.get("query"))
+    if not item:
+        return jsonify({"error": "단지를 찾을 수 없어요. 다시 검색해 주세요"}), 400
+    try:
+        r = find_name_candidates(item["lawdCd"], item["dong"], item["moveinYm"][:4], item["name"])
+    except TransactionsUnavailable:
+        return jsonify({"error": "잠시 뒤 다시 시도해 주세요"}), 503
+    return jsonify({"complex": item, **r})
+
+
+@app.route("/api/apartments", methods=["POST"])
+def add_apartment():
+    body = request.get_json(silent=True) or {}
+    complex_no = str(body.get("complexNo", ""))
+    existing = apartments_store.find_by_complex_no(complex_no)
+    if existing:
+        return jsonify({"apartment": _apartment_payload(existing, APARTMENTS[existing]),
+                        "refresh": None, "note": None})
+    item = _lookup_complex(complex_no, body.get("query"))
+    if not item:
+        return jsonify({"error": "단지를 찾을 수 없어요. 다시 검색해 주세요"}), 400
+    search_names = [n for n in (body.get("searchNames") or []) if isinstance(n, str) and n.strip()]
+    apt_id, cfg = apartments_store.make_config(item, search_names or None, body.get("buildYear") or None)
+    try:
+        apt_id = apartments_store.add_custom(apt_id, cfg)
+    except apartments_store.LimitReached:
+        return jsonify({"error": "추가할 수 있는 단지는 최대 20개예요"}), 409
+
+    import scheduler
+    refresh = scheduler.start_manual_refresh(apt_id)
+    note = None
+    if not search_names:
+        note = "실거래가 이름을 못 찾았어요 — 거래가 생기면 표시돼요"
+    elif refresh not in ("started", "running"):
+        note = "06:00 갱신 때 채워져요"
+    return jsonify({"apartment": _apartment_payload(apt_id, APARTMENTS[apt_id]),
+                    "refresh": refresh, "note": note}), 201
+
+
+@app.route("/api/apartments/<apt_id>", methods=["DELETE"])
+def delete_apartment(apt_id):
+    try:
+        apartments_store.remove_custom(apt_id)
+    except KeyError:
+        return jsonify({"error": "아파트를 찾을 수 없습니다"}), 404
+    except apartments_store.NotCustom:
+        return jsonify({"error": "기본 단지는 삭제할 수 없어요"}), 403
+    return jsonify({"ok": True})
 
 
 @app.route("/api/transactions/<apt_id>")
@@ -184,8 +293,7 @@ def serve_frontend(path):
 # one (refresh_all also takes a cross-process lock as a safety net). See
 # scheduler.py.
 # 화면에서 추가한 단지를 스케줄러가 돌기 전에 목록에 합친다
-import apartments as _apartments  # noqa: E402
-_apartments.load_custom()
+apartments_store.load_custom()
 
 if os.environ.get("RUN_SCHEDULER", "1") not in ("0", "false", "False"):
     from scheduler import start_scheduler
