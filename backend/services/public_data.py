@@ -92,8 +92,10 @@ RECENT_MONTHS = 3
 MONTH_REFRESH_TTL = timedelta(hours=1)  # 같은 갱신 회차에서 같은 구를 다시 받지 않도록
 _SLIM_FIELDS = (
     "aptNm", "umdNm", "buildYear", "dealAmount", "dealYear", "dealMonth",
-    "dealDay", "excluUseAr", "floor", "cdealType",
+    "dealDay", "excluUseAr", "floor", "cdealType", "dealingGbn",
 )
+# 캐시 형식이 바뀌면 올린다 (v2: 직거래/중개거래 구분 추가 → 지난 달도 한 번 다시 받음)
+_MONTH_CACHE_VERSION = "v2"
 
 
 def _matches(item: dict, cfg: dict) -> bool:
@@ -140,7 +142,7 @@ def _district_month(apt_config: dict, ymd: str, recent: bool) -> list[dict] | No
     """Trades in this 구·월 for any tracked apartment (slim dicts), or None if unavailable."""
     cfgs = _district_configs(apt_config)
     lawd_cd = apt_config["lawd_cd"]
-    key = f"rtms_{lawd_cd}_{ymd}_{_filters_signature(cfgs)}"
+    key = f"rtms_{_MONTH_CACHE_VERSION}_{lawd_cd}_{ymd}_{_filters_signature(cfgs)}"
     cached = cache.read_json(key)
     if cached is not None and (not recent or _age(cached) < MONTH_REFRESH_TTL):
         return cached["items"]
@@ -176,6 +178,7 @@ def _to_transaction(item: dict) -> dict:
         "buildYear": item.get("buildYear", ""),
         "aptName": item.get("aptNm", ""),
         "dealMonth": f"{year}-{month}",
+        "dealType": item.get("dealingGbn", "").strip(),  # "중개거래" | "직거래" | ""
     }
 
 

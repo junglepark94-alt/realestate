@@ -81,6 +81,7 @@ function StatSummary({ txData, listings, areaType, txLoading, listingsLoading })
         {lastTx && (
           <span className="stat-sub">
             {shortDate(lastTx.date)} · {lastTx.floor}층
+            {lastTx.dealType === '직거래' && <span className="direct-tag">직거래</span>}
             {delta != null && delta !== 0 && (
               <span className={deltaClass}>
                 {' '}{deltaArrow} {formatEok(Math.abs(delta))}

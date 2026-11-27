@@ -84,7 +84,8 @@ def area_label(area) -> str:
 
 def deal_line(tx: dict) -> str:
     d = str(tx.get("date", ""))[2:].replace("-", ".")
-    return f"{d} · {area_label(tx.get('area'))} · {tx.get('floor')}층 · {tx.get('price', 0) / 10000:.1f}억"
+    line = f"{d} · {area_label(tx.get('area'))} · {tx.get('floor')}층 · {tx.get('price', 0) / 10000:.1f}억"
+    return f"{line} · 직거래" if tx.get("dealType") == "직거래" else line
 
 
 def _read_ids() -> list[str]:

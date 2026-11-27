@@ -185,3 +185,24 @@ def test_monthly_summary():
         {"month": "2025-01", "avg": 90, "min": 90, "max": 90, "count": 1},
         {"month": "2025-02", "avg": 110, "min": 100, "max": 121, "count": 2},
     ]
+
+
+def test_deal_type_carried(monkeypatch):
+    ymd, ym = _months_ago(0)
+    monkeypatch.setattr(pd.requests, "get", FakeAPI({(ymd, 1): _xml([
+        _item(ym=ym, dealingGbn="직거래"), _item(ym=ym, day=9, dealingGbn="중개거래")])}))
+    txs = pd.get_transactions(APT, months=1, force_refresh=True, apt_id="t")
+    assert sorted(t["dealType"] for t in txs) == ["중개거래", "직거래"]
+
+
+def test_old_month_cache_without_deal_type_is_refetched(monkeypatch):
+    # 직거래 표시 이전 형식의 구·월 캐시(dealingGbn 없음)는 지난 달이어도 다시 받는다
+    ymd, ym = _months_ago(5)
+    sig = pd._filters_signature(pd._district_configs(APT))
+    cache.write_json(f"rtms_99999_{ymd}_{sig}", {"_cached_at": "2099-01-01T00:00:00+09:00",
+                                                 "items": [{"aptNm": "테스트힐"}]})
+    api = FakeAPI({(ymd, 1): _xml([_item(ym=ym, dealingGbn="직거래")])})
+    monkeypatch.setattr(pd.requests, "get", api)
+    txs = pd.get_transactions(APT, months=6, force_refresh=True, apt_id="t")
+    assert any(f"DEAL_YMD={ymd}" in u for u in api.calls)
+    assert [t["dealType"] for t in txs] == ["직거래"]

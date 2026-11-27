@@ -81,7 +81,10 @@ function TransactionChart({ data, loading, areaType }) {
               <div className="tx-row" key={i}>
                 <span className="tx-date">{t.date}</span>
                 <span className="tx-price price">{formatEok1(t.price)}</span>
-                <span className="tx-info">{areaLabel(t.area)} &middot; {t.floor}층</span>
+                <span className="tx-info">
+                  {areaLabel(t.area)} &middot; {t.floor}층
+                  {t.dealType === '직거래' && <span className="direct-tag">직거래</span>}
+                </span>
               </div>
             ))}
           </div>

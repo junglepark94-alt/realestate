@@ -124,3 +124,13 @@ def test_token_redacted(tg, caplog):
             alerts.send_telegram("hi")
     assert TOKEN not in str(e.value)
     assert TOKEN not in caplog.text
+
+
+def test_direct_deal_marked_and_key_unchanged(tg):
+    alerts.enable("t", "테스트단지", BASE)
+    direct = dict(_tx("2026-11-20", 90000, "3"), dealType="직거래")
+    alerts.check("t", "테스트단지", BASE + [direct])
+    assert tg["sent"][-1].endswith("26.11.20 · 113㎡(34평) · 3층 · 9.0억 · 직거래")
+    # 거래 구분이 생겨도 같은 거래로 본다 (업그레이드 후 중복 알림 없음)
+    upgraded = [dict(t, dealType="중개거래") for t in BASE] + [direct]
+    assert alerts.check("t", "테스트단지", upgraded)["new"] == []
