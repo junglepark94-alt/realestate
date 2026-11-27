@@ -1,0 +1,54 @@
+{
+ "complexInfo": {
+  "complexList": [
+   {
+    "complexCode": "111964",
+    "complexName": "힐스테이트녹번",
+    "address": "서울시 은평구 녹번동 1-1",
+    "cortarNo": "1138010200",
+    "cityName": "서울시",
+    "dvsnName": "은평구",
+    "secName": "녹번동",
+    "complexTypeCode": "A01",
+    "complexTypeName": "아파트",
+    "moveinYm": "2019.05",
+    "constructCompany": "현대엔지니어링(주)",
+    "sizeRangeDisplay": "66~156",
+    "houseHoldNumber": "952",
+    "thumbnailUrl1": "https://landthumb.example/111964.jpg"
+   },
+   {
+    "complexCode": "18652",
+    "complexName": "녹번",
+    "address": "서울시 은평구 녹번동 1-1",
+    "cortarNo": "1138010200",
+    "cityName": "서울시",
+    "dvsnName": "은평구",
+    "secName": "녹번동",
+    "complexTypeCode": "A02",
+    "complexTypeName": "오피스텔",
+    "moveinYm": "2019.05",
+    "constructCompany": "현대엔지니어링(주)",
+    "sizeRangeDisplay": "66~156",
+    "houseHoldNumber": "35",
+    "thumbnailUrl1": "https://landthumb.example/18652.jpg"
+   },
+   {
+    "complexCode": "22222",
+    "complexName": "녹번역e편한세상캐슬",
+    "address": "서울시 은평구 응암동 1-1",
+    "cortarNo": "1138010200",
+    "cityName": "서울시",
+    "dvsnName": "은평구",
+    "secName": "응암동",
+    "complexTypeCode": "A01",
+    "complexTypeName": "아파트",
+    "moveinYm": "2019.05",
+    "constructCompany": "현대엔지니어링(주)",
+    "sizeRangeDisplay": "66~156",
+    "houseHoldNumber": "2,569",
+    "thumbnailUrl1": "https://landthumb.example/22222.jpg"
+   }
+  ]
+ }
+}

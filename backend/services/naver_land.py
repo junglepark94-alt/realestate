@@ -233,6 +233,74 @@ def get_complex_info(apt_id: str) -> dict | None:
     return None
 
 
+MAX_SEARCH_RESULTS = 10
+
+
+def _scrape_complex_search(query: str) -> dict | None:
+    """Open the old-domain complex search and capture its complexSearch.naver JSON."""
+    page = _make_page()
+    try:
+        captured = [None]
+
+        def on_response(response):
+            if "complexSearch.naver" in response.url:
+                try:
+                    captured[0] = response.json()
+                except Exception:
+                    pass
+
+        page.on("response", on_response)
+        url = f"{LAND_OLD}/search/complex.naver?query={quote(query)}"
+        logger.info(f"[search] Navigating to {url}")
+        page.goto(url, wait_until="networkidle", timeout=20000)
+        if not captured[0]:
+            logger.warning(f"[search] No complexSearch response for {query}")
+        return captured[0]
+    finally:
+        page.context.close()
+
+
+def _to_int(v) -> int:
+    try:
+        return int(str(v).replace(",", "").strip())
+    except (TypeError, ValueError):
+        return 0
+
+
+def parse_complex_list(raw: dict) -> list[dict]:
+    """complexSearch.naver JSON → apartments only, at most MAX_SEARCH_RESULTS."""
+    items = ((raw or {}).get("complexInfo") or {}).get("complexList") or []
+    results = []
+    for c in items:
+        if c.get("complexTypeName") != "아파트":
+            continue
+        results.append({
+            "complexNo": str(c.get("complexCode", "")),
+            "name": c.get("complexName", ""),
+            "address": c.get("address", ""),
+            "gu": c.get("dvsnName", ""),
+            "dong": c.get("secName", ""),
+            "lawdCd": str(c.get("cortarNo", ""))[:5],
+            "moveinYm": c.get("moveinYm", ""),
+            "households": _to_int(c.get("houseHoldNumber")),
+            "builder": c.get("constructCompany", ""),
+            "sizeRange": c.get("sizeRangeDisplay", ""),
+            "photoUrl": c.get("thumbnailUrl1") or None,
+        })
+        if len(results) >= MAX_SEARCH_RESULTS:
+            break
+    return results
+
+
+def search_complexes(query: str) -> list[dict]:
+    """Search Naver for apartment complexes by name (runs on the Playwright thread)."""
+    query = (query or "").strip()
+    if len(query) < 2:
+        raise ValueError("검색어는 2자 이상")
+    raw = _pw_executor.submit(_scrape_complex_search, query).result()
+    return parse_complex_list(raw) if raw else []
+
+
 def fetch_listings(apt_name: str, complex_no: str, query: str | None = None) -> list[dict]:
     """Scrape listings on the Playwright thread (blocks until done)."""
     return _pw_executor.submit(_scrape_listings, apt_name, complex_no, query).result()
