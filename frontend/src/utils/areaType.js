@@ -54,10 +54,14 @@ export function areaLabel(exclusiveAreaOrType) {
   return `${supply}㎡(${toPyeong(supply)}평)`;
 }
 
-/** Convert a "59㎡, 84㎡" (전용) config string into 공급면적 labels. */
+/**
+ * Convert a "59㎡, 84㎡" (전용) config string into 공급면적 labels.
+ * A range like "66~156㎡" is Naver's 공급면적 range already, so it is not re-converted.
+ */
 export function areasWithPyeong(areasStr) {
   if (!areasStr) return '';
-  return areasStr.replace(/(\d+(?:\.\d+)?)\s*㎡/g, (_, n) => {
+  return areasStr.replace(/(\d+(?:\.\d+)?)(?:\s*~\s*(\d+(?:\.\d+)?))?\s*㎡/g, (_, n, to) => {
+    if (to) return supplyRangeLabel(`${n}~${to}`);
     const type = getAreaType(n);
     const supply = type ? SUPPLY_BY_TYPE[type] : null;
     return supply ? `${supply}㎡(${toPyeong(supply)}평)` : `${Math.round(Number(n))}㎡`;

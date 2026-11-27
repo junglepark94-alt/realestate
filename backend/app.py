@@ -90,15 +90,25 @@ def _remember_search(results):
             _recent_search[r["complexNo"]] = (expires, r)
 
 
+class _SearchFailed(Exception):
+    pass
+
+
 def _lookup_complex(complex_no, query):
-    """Search item by complexNo: recent search first, else search `query` again."""
+    """Search item by complexNo: recent search first, else search `query` again.
+
+    Raises _SearchFailed when that re-search itself fails (Naver down)."""
     with _search_lock:
         hit = _recent_search.get(str(complex_no))
     if hit and hit[0] > time.time():
         return hit[1]
     if not query or len(query.strip()) < 2:
         return None
-    results = search_complexes(query)
+    try:
+        results = search_complexes(query)
+    except Exception as e:
+        logging.error(f"re-search for {complex_no} failed: {e}")
+        raise _SearchFailed() from e
     _remember_search(results)
     return next((r for r in results if r["complexNo"] == str(complex_no)), None)
 
@@ -126,7 +136,10 @@ def apartment_candidates():
     existing = apartments_store.find_by_complex_no(complex_no)
     if existing:
         return jsonify({"existingId": existing})
-    item = _lookup_complex(complex_no, body.get("query"))
+    try:
+        item = _lookup_complex(complex_no, body.get("query"))
+    except _SearchFailed:
+        return jsonify({"error": "잠시 뒤 다시 시도해 주세요"}), 503
     if not item:
         return jsonify({"error": "단지를 찾을 수 없어요. 다시 검색해 주세요"}), 400
     try:
@@ -144,11 +157,18 @@ def add_apartment():
     if existing:
         return jsonify({"apartment": _apartment_payload(existing, APARTMENTS[existing]),
                         "refresh": None, "note": None})
-    item = _lookup_complex(complex_no, body.get("query"))
+    try:
+        item = _lookup_complex(complex_no, body.get("query"))
+    except _SearchFailed:
+        return jsonify({"error": "잠시 뒤 다시 시도해 주세요"}), 503
     if not item:
         return jsonify({"error": "단지를 찾을 수 없어요. 다시 검색해 주세요"}), 400
     search_names = [n for n in (body.get("searchNames") or []) if isinstance(n, str) and n.strip()]
-    apt_id, cfg = apartments_store.make_config(item, search_names or None, body.get("buildYear") or None)
+    # 필터 값은 문자열로만 저장 (숫자가 들어가면 RTMS 문자열과 비교가 항상 틀려 거래가 0건이 됨)
+    build_year = body.get("buildYear")
+    build_year = str(build_year).strip() if build_year not in (None, "") else None
+    search_names = [n.strip() for n in search_names]
+    apt_id, cfg = apartments_store.make_config(item, search_names or None, build_year or None)
     try:
         apt_id = apartments_store.add_custom(apt_id, cfg)
     except apartments_store.LimitReached:

@@ -159,6 +159,10 @@ def start_manual_refresh(apt_id: str) -> str:
         finally:
             if not _is_refreshing:  # the full refresh closes it when it finishes
                 close_browser()
+            if apt_id not in APARTMENTS:
+                # 수집 도중 화면에서 삭제됨: 방금 저장된 캐시를 치운다
+                import apartments
+                apartments.purge_cache(apt_id)
             with _manual_lock:
                 _manual_last[apt_id] = {"at": time.time(), "ok": count > 0, "listings": count}
                 _manual_running = None

@@ -122,7 +122,7 @@ function AddApartmentSheet({ onClose, onAdded, onExisting }) {
               <p className="empty-text">
                 검색 결과가 없어요
                 <br />
-                <small>단지 전체 이름이나 동네·역 이름(예: 녹번, 응암동)으로 검색해 보세요</small>
+                <small>이름 일부나 동네·역 이름(예: 아이파크포레, 녹번)으로 검색해 보세요</small>
               </p>
             )}
             {results && results.length > 0 && (

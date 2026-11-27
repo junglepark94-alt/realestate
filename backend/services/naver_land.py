@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import os
 import time
 import logging
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from urllib.parse import parse_qsl, quote, urlencode
+import requests
 from playwright.sync_api import sync_playwright
 from config import APARTMENTS
 import cache
@@ -237,26 +239,67 @@ def get_complex_info(apt_id: str) -> dict | None:
 MAX_SEARCH_RESULTS = 10
 
 
+_COMPLEX_SEARCH_URL = f"{LAND_OLD}/search/complexSearch.naver"
+_UA = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+)
+# TLS 검증은 기본 ON. 자체서명 프록시 뒤의 로컬 개발에서만 NAVER_VERIFY_SSL=0
+_VERIFY_SSL = os.environ.get("NAVER_VERIFY_SSL", "1") not in ("0", "false", "False")
+
+
+def _complex_search_params(query: str) -> dict:
+    # 검색 페이지(complex.naver)는 네이버가 키워드를 알아들을 때만 이 API를 부른다
+    # (부분 이름·서버 환경에 따라 아예 안 부름). 그래서 이 API를 검색어로 직접 호출한다.
+    return {
+        "query": query, "complexQuery": query, "page": "1", "complexCount": "20",
+        "tradeType": "A1", "complexSearchSortOption": "popularRank.asc",
+        "regionType": "region0", "complexSelectType": "all",
+    }
+
+
+def _http_complex_search(query: str) -> dict | None:
+    """Plain HTTP call (fast, no browser). None if blocked/failed/not JSON."""
+    try:
+        resp = requests.post(
+            _COMPLEX_SEARCH_URL,
+            data=_complex_search_params(query),
+            headers={
+                "User-Agent": _UA,
+                "X-Requested-With": "XMLHttpRequest",
+                "Referer": f"{LAND_OLD}/search/complex.naver",
+            },
+            timeout=10,
+            verify=_VERIFY_SSL,
+        )
+        resp.raise_for_status()
+        data = resp.json()
+        return data if isinstance(data, dict) and "complexInfo" in data else None
+    except Exception as e:
+        logger.warning(f"[search] HTTP complexSearch failed for {query}: {type(e).__name__}: {e}")
+        return None
+
+
 def _scrape_complex_search(query: str) -> dict | None:
-    """Open the old-domain complex search and capture its complexSearch.naver JSON."""
+    """Fallback: same API, POSTed from inside a real Naver page (browser cookies)."""
     page = _make_page()
     try:
-        captured = [None]
-
-        def on_response(response):
-            if "complexSearch.naver" in response.url:
-                try:
-                    captured[0] = response.json()
-                except Exception:
-                    pass
-
-        page.on("response", on_response)
-        url = f"{LAND_OLD}/search/complex.naver?query={quote(query)}"
-        logger.info(f"[search] Navigating to {url}")
-        page.goto(url, wait_until="networkidle", timeout=20000)
-        if not captured[0]:
-            logger.warning(f"[search] No complexSearch response for {query}")
-        return captured[0]
+        page.goto(f"{LAND_OLD}/search/complex.naver?query=", wait_until="domcontentloaded", timeout=20000)
+        data = page.evaluate(
+            """async (params) => {
+                const res = await fetch('/search/complexSearch.naver', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+                              'X-Requested-With': 'XMLHttpRequest'},
+                    body: new URLSearchParams(params).toString(),
+                });
+                try { return await res.json(); } catch (e) { return null; }
+            }""",
+            _complex_search_params(query),
+        )
+        if not data:
+            logger.warning(f"[search] Browser complexSearch got no JSON for {query}")
+        return data
     finally:
         page.context.close()
 
@@ -294,11 +337,13 @@ def parse_complex_list(raw: dict) -> list[dict]:
 
 
 def search_complexes(query: str) -> list[dict]:
-    """Search Naver for apartment complexes by name (runs on the Playwright thread)."""
+    """Search Naver for apartment complexes by name (partial names work)."""
     query = (query or "").strip()
     if len(query) < 2:
         raise ValueError("검색어는 2자 이상")
-    raw = _pw_executor.submit(_scrape_complex_search, query).result()
+    raw = _http_complex_search(query)
+    if raw is None:  # HTTP가 막히면 브라우저로 같은 API 호출
+        raw = _pw_executor.submit(_scrape_complex_search, query).result()
     return parse_complex_list(raw) if raw else []
 
 

@@ -103,3 +103,22 @@ def test_cache_delete_json():
     cache.delete_json("k")
     assert cache.read_json("k") is None
     cache.delete_json("k")  # 없는 키도 예외 없음
+
+
+def test_delete_during_first_collection_leaves_no_cache(monkeypatch):
+    apartments.add_custom("naver-1", _cfg("1"))
+    monkeypatch.setattr(scheduler, "_manual_last", {})
+
+    def scrape(name, complex_no, query=None):
+        apartments.remove_custom("naver-1")  # 수집 도중 삭제
+        return [{"articleNo": "1"}]
+
+    monkeypatch.setattr(naver_land, "_scrape_listings", scrape)
+    monkeypatch.setattr(scheduler, "_refresh_transactions", lambda apt_id: None)
+    assert scheduler.start_manual_refresh("naver-1") == "started"
+    import time
+    for _ in range(100):
+        if not scheduler.manual_refresh_status("naver-1")["running"]:
+            break
+        time.sleep(0.05)
+    assert cache.read_json("listings_naver-1") is None

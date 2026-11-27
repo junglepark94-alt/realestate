@@ -120,7 +120,12 @@ def remove_custom(apt_id: str) -> None:
         store["items"].pop(apt_id, None)
         _write_store(store)
         del APARTMENTS[apt_id]
+    purge_cache(apt_id)
+    logger.info(f"[apartments] Removed {apt_id}")
+
+
+def purge_cache(apt_id: str) -> None:
+    """Delete an apartment's listings/transactions caches."""
     cache.delete_json(f"listings_{apt_id}")
     for months in _TX_MONTHS:
         cache.delete_json(f"transactions_{apt_id}_{months}")
-    logger.info(f"[apartments] Removed {apt_id}")

@@ -31,6 +31,8 @@ describe('labels', () => {
   });
   it('config 면적 문자열 변환', () => {
     expect(areasWithPyeong('59㎡, 84㎡')).toBe('80㎡(24평), 113㎡(34평)');
+    // 범위(네이버 표기)는 이미 공급면적 — 전용으로 다시 환산하지 않는다
+    expect(areasWithPyeong('66~156㎡')).toBe('66~156㎡(20~47평)');
     expect(areasWithPyeong('')).toBe('');
   });
   it('공급면적 범위 라벨 (네이버 검색으로 추가한 단지)', () => {

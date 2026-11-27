@@ -149,3 +149,25 @@ def test_delete(client):
     assert "naver-90001" not in [a["id"] for a in client.get("/api/apartments").get_json()]
     assert client.delete("/api/apartments/hillstate-nokbun").status_code == 403
     assert client.delete("/api/apartments/naver-nope").status_code == 404
+
+
+def test_research_failure_is_503_not_500(client, monkeypatch):
+    # 검색 결과 보관(10분)이 만료된 뒤 다시 검색하다 네이버가 실패하는 경우
+    def boom(q):
+        raise RuntimeError("naver down")
+    monkeypatch.setattr(app_module, "search_complexes", boom)
+    r = client.post("/api/apartments/candidates", json={"complexNo": "90001", "query": "새단지"})
+    assert r.status_code == 503 and r.get_json()["error"] == "잠시 뒤 다시 시도해 주세요"
+    r = _add(client)
+    assert r.status_code == 503 and r.get_json()["error"] == "잠시 뒤 다시 시도해 주세요"
+
+
+def test_add_coerces_build_year_and_names_to_text(client):
+    client.get("/api/apartments/search?q=새단지")
+    r = client.post("/api/apartments", json={
+        "complexNo": "90001", "query": "새단지", "buildYear": 2010,
+        "searchNames": ["새단지푸르지오", 123, "  ", None]})
+    assert r.status_code == 201
+    cfg = config.APARTMENTS["naver-90001"]
+    assert cfg["search_build_year"] == "2010"
+    assert cfg["search_names"] == ["새단지푸르지오"]
