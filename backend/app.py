@@ -377,7 +377,7 @@ def serve_frontend(path):
     return send_from_directory(STATIC_DIR, "index.html")
 
 
-# Start background scheduler (startup refresh + daily 06:00 KST).
+# Start background scheduler (startup refresh + daily 06:00 KST refresh + 10:30 KST alerts).
 # Runs at import, i.e. once per gunicorn worker — fine with the default
 # --workers 1. If you scale to multiple workers, set RUN_SCHEDULER=0 on all but
 # one (refresh_all also takes a cross-process lock as a safety net). See

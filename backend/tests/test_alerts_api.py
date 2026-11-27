@@ -72,12 +72,51 @@ def test_put_unknown_404(client, sent):
     assert client.put("/api/alerts/nope").status_code == 404
 
 
-def test_refresh_triggers_check(client, sent, monkeypatch):
+def test_refresh_does_not_send(client, sent, monkeypatch):
+    # 06:00 갱신·새로고침 버튼은 더 이상 알림을 보내지 않는다 (알림은 10:30에만)
     client.put(f"/api/alerts/{APT}")
     new = {"date": "2026-11-13", "price": 134000, "floor": "12", "area": 84.9}
     monkeypatch.setattr(public_data, "get_transactions", lambda *a, **k: BASE + [new])
     scheduler._refresh_transactions(APT)
+    assert len(sent["texts"]) == 1  # 켤 때의 확인 메시지뿐
+
+
+def test_run_alerts_sends_and_records_day(client, sent, monkeypatch):
+    client.put(f"/api/alerts/{APT}")
+    new = {"date": "2026-11-13", "price": 134000, "floor": "12", "area": 84.9}
+    calls = []
+
+    def fake_get(apt, months=12, force_refresh=False, apt_id=""):
+        calls.append((apt_id, months, force_refresh))
+        return BASE + [new]
+
+    monkeypatch.setattr(public_data, "get_transactions", fake_get)
+    now = scheduler.datetime(2026, 11, 28, 10, 30, tzinfo=scheduler.KST)
+    assert scheduler.run_alerts(now) == 1
+    assert calls == [(APT, 24, True)]  # 보내기 직전에 최신 실거래를 다시 받는다
     assert sent["texts"][-1] == "🏠 e편한세상수색에코포레 새 실거래\n26.11.13 · 113㎡(34평) · 12층 · 13.4억"
+    assert scheduler.alerts_due(now, scheduler._alerts_last_run()) is False  # 오늘은 끝
+
+
+def test_alerts_due():
+    t = lambda h, m: scheduler.datetime(2026, 11, 28, h, m, tzinfo=scheduler.KST)
+    assert scheduler.alerts_due(t(10, 29), None) is False      # 아직 10:30 전
+    assert scheduler.alerts_due(t(10, 30), None) is True
+    assert scheduler.alerts_due(t(15, 0), "2026-11-27") is True  # 오늘 놓쳤으면 재시작 후 보냄
+    assert scheduler.alerts_due(t(15, 0), "2026-11-28") is False  # 오늘 이미 보냄
+
+
+def test_seconds_until_next_with_minutes(monkeypatch):
+    fixed = scheduler.datetime(2026, 11, 28, 10, 0, tzinfo=scheduler.KST)
+
+    class FakeDT(scheduler.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return fixed
+
+    monkeypatch.setattr(scheduler, "datetime", FakeDT)
+    assert scheduler._seconds_until_next(10, 30) == 30 * 60
+    assert scheduler._seconds_until_next(9, 0) == 23 * 3600  # 내일 09:00
 
 
 def test_removing_custom_apartment_disables_alert(client, sent):

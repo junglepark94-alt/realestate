@@ -1,6 +1,7 @@
 """Daily scheduled data refresh.
 
-Refreshes all listing and transaction data once a day at 06:00 KST.
+Refreshes all listing and transaction data once a day at 06:00 KST, and
+sends Telegram deal alerts once a day at 10:30 KST.
 Also runs a full refresh on server startup if caches are cold.
 """
 
@@ -16,6 +17,8 @@ logger = logging.getLogger(__name__)
 
 KST = timezone(timedelta(hours=9))
 REFRESH_HOUR = 6  # 06:00 KST
+ALERT_HOUR, ALERT_MINUTE = 10, 30  # 실거래 텔레그램 알림은 매일 10:30 KST에만 보낸다
+_ALERTS_LAST_RUN_KEY = "alerts_last_run"
 
 # In-process guard against overlapping refreshes within a single worker.
 # Cross-process coordination (when running >1 gunicorn worker) is handled by the
@@ -26,9 +29,9 @@ _REFRESH_LOCK_TTL = 3600  # seconds; auto-releases if a worker dies mid-refresh
 _STARTUP_RETRY_INTERVAL = 300  # seconds between startup-refresh retries while the lock is held
 
 
-def _seconds_until_next(hour: int) -> float:
+def _seconds_until_next(hour: int, minute: int = 0) -> float:
     now = datetime.now(KST)
-    target = now.replace(hour=hour, minute=0, second=0, microsecond=0)
+    target = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
     if target <= now:
         target += timedelta(days=1)
     return (target - now).total_seconds()
@@ -103,11 +106,7 @@ def _refresh_transactions(apt_id: str) -> None:
     except Exception as e:
         logger.error(f"[refresh] {apt_id} transactions error: {e}")
         return
-    try:
-        import alerts
-        alerts.check(apt_id, apt["name"], data)  # 🔔 켠 단지면 새 거래·해제 알림
-    except Exception as e:
-        logger.error(f"[refresh] {apt_id} alert check error: {e}")
+
 
 
 # --- Manual single-apartment refresh (새로고침 버튼) ---
@@ -196,6 +195,41 @@ def start_manual_refresh(apt_id: str) -> str:
     return "started"
 
 
+# --- 실거래 알림 (매일 10:30 KST) ---
+
+def _alerts_last_run() -> str | None:
+    return (cache.read_json(_ALERTS_LAST_RUN_KEY) or {}).get("date")
+
+
+def alerts_due(now: datetime, last_run: str | None) -> bool:
+    """오늘 10:30이 지났는데 오늘 아직 안 보냈으면 True (재시작으로 놓친 날 보충)."""
+    at = now.replace(hour=ALERT_HOUR, minute=ALERT_MINUTE, second=0, microsecond=0)
+    return now >= at and last_run != now.date().isoformat()
+
+
+def run_alerts(now: datetime | None = None) -> int:
+    """🔔 켠 단지마다 최신 실거래를 다시 받아 새 거래·해제를 보낸다. 확인한 단지 수 반환."""
+    import alerts
+    from services.public_data import get_transactions
+
+    now = now or datetime.now(KST)
+    checked = 0
+    for apt_id in alerts.enabled_ids():
+        apt = APARTMENTS.get(apt_id)
+        if not apt:
+            continue
+        try:
+            # 최근 몇 달만 다시 받으므로 빠르다 (지난 달은 구·월 캐시 사용)
+            data = get_transactions(apt, months=24, force_refresh=True, apt_id=apt_id)
+            r = alerts.check(apt_id, apt["name"], data)
+            logger.info(f"[alerts] {apt_id}: {len(r['new'])} new, {len(r['cancelled'])} cancelled")
+            checked += 1
+        except Exception as e:
+            logger.error(f"[alerts] {apt_id} error: {e}")
+    cache.write_json(_ALERTS_LAST_RUN_KEY, {"date": now.date().isoformat()})
+    return checked
+
+
 def start_scheduler():
     """Start the background scheduler.
 
@@ -227,7 +261,21 @@ def start_scheduler():
     # Startup refresh (background)
     threading.Thread(target=_startup_refresh, daemon=True).start()
 
+    def _alert_loop():
+        time.sleep(10)  # let the startup refresh get going first
+        # 오늘 10:30을 재시작 때문에 놓쳤으면 지금 보낸다
+        if alerts_due(datetime.now(KST), _alerts_last_run()):
+            logger.info("[alerts] Missed today's 10:30 run — running now")
+            run_alerts()
+        while True:
+            wait = _seconds_until_next(ALERT_HOUR, ALERT_MINUTE)
+            logger.info(f"[alerts] Next alert check in {wait/3600:.1f}h")
+            time.sleep(wait)
+            if alerts_due(datetime.now(KST), _alerts_last_run()):
+                run_alerts()
+
     # Daily scheduler (background)
     threading.Thread(target=_daily_loop, daemon=True).start()
+    threading.Thread(target=_alert_loop, daemon=True).start()
 
     logger.info("[scheduler] Scheduler started")

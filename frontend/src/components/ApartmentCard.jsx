@@ -33,7 +33,7 @@ function ApartmentCard({
               aria-busy={alertBusy}
               aria-pressed={alertOn}
               aria-label={alertOn ? '실거래 알림 끄기' : '실거래 알림 켜기'}
-              title={alertOn ? '실거래 알림 끄기' : '새 실거래를 텔레그램으로 알림'}
+              title={alertOn ? '실거래 알림 끄기' : '새 실거래를 매일 10:30에 텔레그램으로 알림'}
             >
               🔔
             </button>

@@ -97,7 +97,7 @@ function Dashboard() {
       setAlertState((s) => ({ ...s, ids }));
       showAlertNote({
         aptId: apt.id,
-        text: on ? '텔레그램으로 확인 메시지를 보냈어요' : '알림을 껐어요',
+        text: on ? '켰어요 · 새 거래는 매일 10:30에 알려드려요' : '알림을 껐어요',
       });
     } catch (err) {
       showAlertNote({ aptId: apt.id, text: err.message, error: true });
