@@ -125,6 +125,8 @@ def remove_custom(apt_id: str) -> None:
         _write_store(store)
         del APARTMENTS[apt_id]
     purge_cache(apt_id)
+    import alerts
+    alerts.disable(apt_id)
     logger.info(f"[apartments] Removed {apt_id}")
 
 

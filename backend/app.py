@@ -272,6 +272,41 @@ def sync_listings():
     return jsonify({"ok": True, "count": len(data["listings"])})
 
 
+# --- 실거래 텔레그램 알림 (🔔) ---
+import alerts  # noqa: E402
+
+
+def _alert_ids():
+    return [i for i in alerts.enabled_ids() if i in APARTMENTS]
+
+
+@app.route("/api/alerts")
+def get_alerts():
+    return jsonify({"configured": alerts.is_configured(), "ids": _alert_ids()})
+
+
+@app.route("/api/alerts/<apt_id>", methods=["PUT", "DELETE"])
+def update_alert(apt_id):
+    apt = APARTMENTS.get(apt_id)
+    if not apt:
+        return jsonify({"error": "아파트를 찾을 수 없습니다"}), 404
+    if request.method == "DELETE":
+        alerts.disable(apt_id)
+        return jsonify({"ids": _alert_ids()})
+    if not alerts.is_configured():
+        return jsonify({"error": "텔레그램 설정이 필요해요"}), 400
+    try:
+        baseline = get_transactions(apt, months=24, apt_id=apt_id)
+    except Exception as e:
+        logging.error(f"alert baseline for {apt_id} failed: {type(e).__name__}")
+        return jsonify({"error": "잠시 뒤 다시 시도해 주세요"}), 503
+    try:
+        alerts.enable(apt_id, apt["name"], baseline)
+    except alerts.AlertSendError:
+        return jsonify({"error": "텔레그램 설정을 확인해 주세요"}), 502
+    return jsonify({"ids": _alert_ids()})
+
+
 # 가족 공용 즐겨찾기: 로그인 없이 모두가 하나의 목록을 공유한다.
 # 동시 편집 시 서로의 변경을 덮어쓰지 않도록 목록 통째가 아닌 단지 단위로 추가/삭제.
 _FAVORITES_KEY = "favorites"

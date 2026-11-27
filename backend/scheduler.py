@@ -97,10 +97,17 @@ def _refresh_listings(apt_id: str) -> int:
 def _refresh_transactions(apt_id: str) -> None:
     from services.public_data import get_transactions
     try:
-        data = get_transactions(APARTMENTS[apt_id], months=24, force_refresh=True, apt_id=apt_id)
+        apt = APARTMENTS[apt_id]
+        data = get_transactions(apt, months=24, force_refresh=True, apt_id=apt_id)
         logger.info(f"[refresh] {apt_id} transactions: {len(data)}")
     except Exception as e:
         logger.error(f"[refresh] {apt_id} transactions error: {e}")
+        return
+    try:
+        import alerts
+        alerts.check(apt_id, apt["name"], data)  # 🔔 켠 단지면 새 거래·해제 알림
+    except Exception as e:
+        logger.error(f"[refresh] {apt_id} alert check error: {e}")
 
 
 # --- Manual single-apartment refresh (새로고침 버튼) ---
