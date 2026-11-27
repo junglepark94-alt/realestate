@@ -110,6 +110,8 @@ MANUAL_COOLDOWN = 300  # seconds between manual refreshes of the same apartment
 
 _manual_lock = threading.Lock()
 _manual_running = None  # apt_id currently being refreshed
+_manual_phase = None  # "listings" | "transactions" while running (화면의 진행 단계 표시용)
+_manual_started = None  # epoch when the current manual refresh started
 _manual_last = {}  # apt_id -> {"at": epoch, "ok": bool, "listings": int}
 
 
@@ -122,9 +124,22 @@ def manual_refresh_status(apt_id: str) -> dict:
         return {
             "running": _manual_running == apt_id,
             "busyWith": _manual_running,
+            "phase": _manual_phase if _manual_running == apt_id else None,
+            "elapsed": (int(time.time() - _manual_started)
+                        if _manual_running == apt_id and _manual_started else None),
             "retryAfter": retry_after,
             "last": {"ok": last["ok"], "listings": last["listings"]} if last else None,
         }
+
+
+def _set_phase(phase, started=False):
+    """Record the manual refresh step (start/end are called with _manual_lock held)."""
+    global _manual_phase, _manual_started
+    _manual_phase = phase
+    if started:
+        _manual_started = time.time()
+    elif phase is None:
+        _manual_started = None
 
 
 def start_manual_refresh(apt_id: str) -> str:
@@ -143,6 +158,7 @@ def start_manual_refresh(apt_id: str) -> str:
         if last and time.time() - last["at"] < MANUAL_COOLDOWN:
             return "cooldown"
         _manual_running = apt_id
+        _set_phase("listings", started=True)
 
     def _run():
         global _manual_running
@@ -154,6 +170,7 @@ def start_manual_refresh(apt_id: str) -> str:
             # Scrapes queue on the single Playwright thread, so this waits its
             # turn if the daily refresh is mid-scrape.
             count = _refresh_listings(apt_id)
+            _set_phase("transactions")
             _refresh_transactions(apt_id)
             logger.info(f"[manual] {apt_id} done: {count} listings")
         finally:
@@ -166,6 +183,7 @@ def start_manual_refresh(apt_id: str) -> str:
             with _manual_lock:
                 _manual_last[apt_id] = {"at": time.time(), "ok": count > 0, "listings": count}
                 _manual_running = None
+                _set_phase(None)
 
     threading.Thread(target=_run, daemon=True).start()
     return "started"

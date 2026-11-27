@@ -103,3 +103,28 @@ def test_refresh_all(fake_scrape, monkeypatch):
     monkeypatch.setattr(scheduler, "APARTMENTS", dict(list(APARTMENTS.items())[:2]))
     assert scheduler.refresh_all() is True
     assert len(fake_scrape) == 2
+
+
+def test_manual_refresh_reports_phase(client, monkeypatch):
+    monkeypatch.setattr(scheduler, "_manual_last", {})
+    seen = {}
+
+    def scrape(name, complex_no, query=None):
+        seen["listings"] = client.get("/api/refresh/hillstate-nokbun").get_json()
+        return [{"articleNo": "1"}]
+
+    def tx(apt_id):
+        seen["transactions"] = client.get("/api/refresh/hillstate-nokbun").get_json()
+
+    monkeypatch.setattr(naver_land, "_scrape_listings", scrape)
+    monkeypatch.setattr(scheduler, "_refresh_transactions", tx)
+    client.post("/api/refresh/hillstate-nokbun")
+    for _ in range(100):
+        if not client.get("/api/refresh/hillstate-nokbun").get_json()["running"]:
+            break
+        time.sleep(0.05)
+    assert seen["listings"]["phase"] == "listings"
+    assert seen["transactions"]["phase"] == "transactions"
+    assert seen["transactions"]["elapsed"] >= 0
+    done = client.get("/api/refresh/hillstate-nokbun").get_json()
+    assert done["phase"] is None and done["elapsed"] is None

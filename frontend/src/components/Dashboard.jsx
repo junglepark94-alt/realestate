@@ -13,6 +13,7 @@ import ApartmentCard from './ApartmentCard';
 import StatSummary from './StatSummary';
 import ListingTable from './ListingTable';
 import AddApartmentSheet from './AddApartmentSheet';
+import CollectingCard from './CollectingCard';
 import LoanSimulator from './LoanSimulator';
 
 // 최근 실거래가가 이 값(만원) 미만이면 '11억대 이하'로 보고 단지 칩을 강조
@@ -56,6 +57,9 @@ function Dashboard() {
   const [listingsState, setListingsState] = useState({
     aptId: null, listings: [], updatedAt: null, error: false,
   });
+
+  // 새로 추가한 단지의 첫 수집 진행 상황 { aptId, phase, startedAt }
+  const [collecting, setCollecting] = useState(null);
 
   // Area filter (사용자가 고른 값 — 현재 단지에 없으면 첫 면적으로 대체해서 표시)
   const [areaTypePick, setAreaType] = useState('59');
@@ -156,10 +160,12 @@ function Dashboard() {
     return () => { stale = true; };
   }, [selectedApt, applyListings]);
 
+  // 새로 추가한 단지의 첫 수집 중이면 빈 데이터 대신 로딩으로 보여준다
+  const collectingThis = collecting?.aptId === selectedApt;
   // 아직 현재 단지의 응답이 안 왔으면 로딩 중
-  const txLoading = !!selectedApt && txState.aptId !== selectedApt;
+  const txLoading = !!selectedApt && (txState.aptId !== selectedApt || collectingThis);
   const txData = txLoading ? null : txState.data;
-  const listingsLoading = !!selectedApt && listingsState.aptId !== selectedApt;
+  const listingsLoading = !!selectedApt && (listingsState.aptId !== selectedApt || collectingThis);
   const listings = listingsLoading ? EMPTY : listingsState.listings;
   const listingsError = !listingsLoading && listingsState.error;
   const listingsUpdatedAt = listingsLoading ? null : listingsState.updatedAt;
@@ -174,7 +180,16 @@ function Dashboard() {
 
   // 수집 진행을 기다렸다가 끝나면 화면 데이터만 조용히 교체.
   // start: 수집을 시작(또는 상태 조회)하는 함수, baseNote: 끝난 뒤 남길 안내 문구
-  const runRefresh = useCallback(async (aptId, start, baseNote = null) => {
+  const runRefresh = useCallback(async (aptId, start, baseNote = null, track = false) => {
+    // track: 진행 단계·경과 시간을 수집 카드에 보여줄지 (새로 추가한 단지)
+    const show = (status) => {
+      if (!track) return;
+      setCollecting({
+        aptId,
+        phase: status.phase || 'listings',
+        startedAt: Date.now() - (status.elapsed || 0) * 1000,
+      });
+    };
     const note = (text) => setRefreshNote(text ? { aptId, text } : null);
     note(baseNote);
     setRefreshingApt(aptId);
@@ -190,9 +205,11 @@ function Dashboard() {
       }
       const deadline = Date.now() + REFRESH_MAX_WAIT_MS;
       let status = res;
+      if (status.running) show(status);
       while (status.running && Date.now() < deadline) {
-        await new Promise((r) => setTimeout(r, REFRESH_POLL_MS));
+        await new Promise((r) => setTimeout(r, track ? 1500 : REFRESH_POLL_MS));
         status = await fetchRefreshStatus(aptId);
+        if (status.running) show(status);
       }
       if (status.running) {
         note('수집이 오래 걸리고 있어요. 잠시 뒤 페이지를 다시 열어 주세요');
@@ -213,6 +230,7 @@ function Dashboard() {
       note('새로고침에 실패했어요');
     } finally {
       setRefreshingApt(null);
+      if (track) setCollecting(null);
     }
   }, [applyListings]);
 
@@ -230,7 +248,8 @@ function Dashboard() {
     setSelectedApt(apt.id);
     selectedAptRef.current = apt.id;
     if (refresh === 'started' || refresh === 'running') {
-      runRefresh(apt.id, () => fetchRefreshStatus(apt.id), note);
+      setCollecting({ aptId: apt.id, phase: 'listings', startedAt: Date.now() });
+      runRefresh(apt.id, () => fetchRefreshStatus(apt.id), note, true);
     } else {
       setRefreshNote(note ? { aptId: apt.id, text: note } : null);
     }
@@ -410,6 +429,10 @@ function Dashboard() {
             onToggleFavorite={() => toggleFavorite(selected.id)}
             onDelete={selected.custom ? () => handleDelete(selected) : undefined}
           />
+
+          {collectingThis && (
+            <CollectingCard phase={collecting.phase} startedAt={collecting.startedAt} />
+          )}
 
           {/* Area type filter */}
           {availableTypes.length > 0 && (
