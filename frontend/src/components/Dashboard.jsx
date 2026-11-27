@@ -1,15 +1,16 @@
-import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import {
+  useState, useEffect, useMemo, useRef, useCallback, lazy, Suspense,
+} from 'react';
 import {
   fetchApartments, fetchTransactions, fetchListings, startRefresh, fetchRefreshStatus,
 } from '../api';
 import useDragScroll from '../hooks/useDragScroll';
 import useFavorites from '../hooks/useFavorites';
 import { getAreaType, extractAreaTypes, areaLabel } from '../utils/areaType';
+import { monthlySummary } from '../utils/stats';
 import ApartmentCard from './ApartmentCard';
 import StatSummary from './StatSummary';
-import TransactionChart from './TransactionChart';
 import ListingTable from './ListingTable';
-import CompareView from './CompareView';
 import LoanSimulator from './LoanSimulator';
 
 // 최근 실거래가가 이 값(만원) 미만이면 '11억대 이하'로 보고 단지 칩을 강조
@@ -24,6 +25,19 @@ const FAV_FILTER = '__fav__';
 const REFRESH_POLL_MS = 3000;
 const REFRESH_MAX_WAIT_MS = 5 * 60 * 1000;
 
+const EMPTY = [];
+
+// recharts(번들의 대부분)를 쓰는 화면은 따로 불러와 첫 화면 로딩을 가볍게 한다
+const TransactionChart = lazy(() => import('./TransactionChart'));
+const CompareView = lazy(() => import('./CompareView'));
+
+const CardSkeleton = () => (
+  <div className="card">
+    <div className="skeleton skeleton-title" style={{ width: 150, marginBottom: 18 }} />
+    <div className="skeleton skeleton-block" />
+  </div>
+);
+
 const guRank = (gu) => {
   const i = GU_PRIORITY.indexOf(gu);
   return i === -1 ? GU_PRIORITY.length : i;
@@ -34,16 +48,15 @@ function Dashboard() {
   const [selectedApt, setSelectedApt] = useState(null);
   const [loading, setLoading] = useState(true);
 
-  // Data states (lifted from children)
-  const [txData, setTxData] = useState(null);
-  const [txLoading, setTxLoading] = useState(false);
-  const [listings, setListings] = useState([]);
-  const [listingsLoading, setListingsLoading] = useState(false);
-  const [listingsError, setListingsError] = useState(false);
-  const [listingsUpdatedAt, setListingsUpdatedAt] = useState(null);
+  // 단지별 데이터. 어느 단지의 응답인지(aptId)를 함께 저장해서, 단지를 빠르게
+  // 바꿀 때 늦게 도착한 이전 단지 응답이 화면에 섞이지 않게 한다.
+  const [txState, setTxState] = useState({ aptId: null, data: null });
+  const [listingsState, setListingsState] = useState({
+    aptId: null, listings: [], updatedAt: null, error: false,
+  });
 
-  // Area filter
-  const [areaType, setAreaType] = useState('59');
+  // Area filter (사용자가 고른 값 — 현재 단지에 없으면 첫 면적으로 대체해서 표시)
+  const [areaTypePick, setAreaType] = useState('59');
 
   // Mobile gu browser (which gu's apartments are shown in the mobile tab row)
   const [guFilter, setGuFilter] = useState(null);
@@ -112,29 +125,39 @@ function Dashboard() {
     if (chip) chip.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'smooth' });
   }, [activeGu]);
 
+  const applyListings = useCallback((aptId, d) => {
+    setListingsState({
+      aptId, listings: d.listings || [], updatedAt: d.updatedAt || null, error: false,
+    });
+  }, []);
+
   // Load transactions + listings when apartment changes
   useEffect(() => {
     if (!selectedApt) return;
+    let stale = false;
 
-    setTxLoading(true);
-    setTxData(null);
     fetchTransactions(selectedApt, 24)
-      .then(setTxData)
-      .catch(() => setTxData(null))
-      .finally(() => setTxLoading(false));
+      .catch(() => null)
+      .then((data) => { if (!stale) setTxState({ aptId: selectedApt, data }); });
 
-    setListingsLoading(true);
-    setListingsError(false);
-    setListings([]);
-    setListingsUpdatedAt(null);
     fetchListings(selectedApt)
-      .then((d) => {
-        setListings(d.listings || []);
-        setListingsUpdatedAt(d.updatedAt || null);
-      })
-      .catch(() => { setListings([]); setListingsError(true); })
-      .finally(() => setListingsLoading(false));
-  }, [selectedApt]);
+      .then((d) => { if (!stale) applyListings(selectedApt, d); })
+      .catch(() => {
+        if (!stale) {
+          setListingsState({ aptId: selectedApt, listings: [], updatedAt: null, error: true });
+        }
+      });
+
+    return () => { stale = true; };
+  }, [selectedApt, applyListings]);
+
+  // 아직 현재 단지의 응답이 안 왔으면 로딩 중
+  const txLoading = !!selectedApt && txState.aptId !== selectedApt;
+  const txData = txLoading ? null : txState.data;
+  const listingsLoading = !!selectedApt && listingsState.aptId !== selectedApt;
+  const listings = listingsLoading ? EMPTY : listingsState.listings;
+  const listingsError = !listingsLoading && listingsState.error;
+  const listingsUpdatedAt = listingsLoading ? null : listingsState.updatedAt;
 
   // 새로고침 버튼: 선택한 단지만 서버에서 재수집 → 끝나면 화면 데이터만 조용히 교체
   const [refreshingApt, setRefreshingApt] = useState(null);
@@ -176,10 +199,8 @@ function Dashboard() {
           fetchTransactions(aptId, 24).catch(() => null),
         ]);
         if (selectedAptRef.current === aptId) {
-          setListings(l.listings || []);
-          setListingsUpdatedAt(l.updatedAt || null);
-          setListingsError(false);
-          if (tx) setTxData(tx);
+          applyListings(aptId, l);
+          if (tx) setTxState({ aptId, data: tx });
         }
       }
       if (!status.last?.ok) note('네이버에서 매물을 가져오지 못했어요 (기존 데이터 유지)');
@@ -188,7 +209,7 @@ function Dashboard() {
     } finally {
       setRefreshingApt(null);
     }
-  }, [refreshingApt]);
+  }, [refreshingApt, applyListings]);
 
   // Extract available area types, excluding hidden ones
   const availableTypes = useMemo(() => {
@@ -201,12 +222,9 @@ function Dashboard() {
       .sort((a, b) => Number(a) - Number(b));
   }, [txData, listings, selected]);
 
-  // Auto-select first available type when apartment changes or types update
-  useEffect(() => {
-    if (availableTypes.length > 0 && !availableTypes.includes(areaType)) {
-      setAreaType(availableTypes[0]);
-    }
-  }, [availableTypes, selectedApt]);
+  const areaType = availableTypes.length === 0 || availableTypes.includes(areaTypePick)
+    ? areaTypePick
+    : availableTypes[0];
 
   // Filter transaction data by area type
   const filteredTxData = useMemo(() => {
@@ -214,23 +232,7 @@ function Dashboard() {
     const filtered = txData.transactions.filter(
       (t) => getAreaType(t.area) === areaType
     );
-    // Recompute summary from filtered transactions
-    const monthly = {};
-    for (const t of filtered) {
-      const key = t.dealMonth;
-      if (!monthly[key]) monthly[key] = [];
-      monthly[key].push(t.price);
-    }
-    const summary = Object.entries(monthly)
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([month, prices]) => ({
-        month,
-        avg: Math.round(prices.reduce((s, p) => s + p, 0) / prices.length),
-        min: Math.min(...prices),
-        max: Math.max(...prices),
-        count: prices.length,
-      }));
-    return { transactions: filtered, summary };
+    return { transactions: filtered, summary: monthlySummary(filtered) };
   }, [txData, areaType]);
 
   // 대출 시뮬레이션 기본 집값 = 선택 면적의 가장 최근 실거래가(만원)
@@ -288,7 +290,9 @@ function Dashboard() {
       </header>
 
       {compareMode && (
-        <CompareView apartments={apartments} initialId={selectedApt} />
+        <Suspense fallback={<CardSkeleton />}>
+          <CompareView apartments={apartments} initialId={selectedApt} />
+        </Suspense>
       )}
 
       {!compareMode && (
@@ -377,14 +381,15 @@ function Dashboard() {
 
           <LoanSimulator defaultPrice={recentAreaPrice} areaType={areaType} />
 
-          <TransactionChart
-            aptName={selected.name}
-            data={filteredTxData}
-            loading={txLoading}
-            areaType={areaType}
-          />
+          <Suspense fallback={<CardSkeleton />}>
+            <TransactionChart
+              data={filteredTxData}
+              loading={txLoading}
+              areaType={areaType}
+            />
+          </Suspense>
           <ListingTable
-            aptName={selected.name}
+            key={selected.id}
             listings={filteredListings}
             loading={listingsLoading}
             error={listingsError}

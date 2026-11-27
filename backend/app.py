@@ -77,9 +77,11 @@ def transactions(apt_id):
     months = max(1, min(months or 12, MAX_MONTHS))
     try:
         data = get_transactions(apt, months, apt_id=apt_id)
-        summary = get_monthly_summary(transactions=data)
+        summary = get_monthly_summary(data)
     except Exception as e:
-        return jsonify({"error": str(e), "transactions": [], "summary": []})
+        # Don't echo the exception: request errors carry the API URL + key.
+        logging.error(f"get_transactions({apt_id}) failed: {type(e).__name__}")
+        return jsonify({"error": "실거래가를 불러오지 못했습니다", "transactions": [], "summary": []})
     return jsonify({"transactions": data, "summary": summary})
 
 

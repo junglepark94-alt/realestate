@@ -1,11 +1,6 @@
 import { useMemo } from 'react';
 import { getAreaType } from '../utils/areaType';
-
-const formatEok = (v) => {
-  if (v == null) return '—';
-  const eok = v / 10000;
-  return Number.isInteger(eok) ? `${eok}억` : `${eok.toFixed(1)}억`;
-};
+import { formatEok, shortDate } from '../utils/format';
 
 // "85,000" or "5억 5,000" style string → 만원 단위 number
 function parsePriceToManwon(priceStr) {
@@ -85,7 +80,7 @@ function StatSummary({ txData, listings, areaType, txLoading, listingsLoading })
         <span className="stat-value">{lastTx ? formatEok(lastTx.price) : '—'}</span>
         {lastTx && (
           <span className="stat-sub">
-            {lastTx.date.slice(2).replace(/-/g, '.')} · {lastTx.floor}층
+            {shortDate(lastTx.date)} · {lastTx.floor}층
             {delta != null && delta !== 0 && (
               <span className={deltaClass}>
                 {' '}{deltaArrow} {formatEok(Math.abs(delta))}
@@ -107,7 +102,7 @@ function StatSummary({ txData, listings, areaType, txLoading, listingsLoading })
                 {gapPct > 0 ? '+' : ''}{gapPct.toFixed(1)}%
               </span>
             </>
-          ) : '매매 매물 없음'}
+          ) : minSale == null ? '매매 매물 없음' : '비교할 실거래 없음'}
         </span>
       </div>
 

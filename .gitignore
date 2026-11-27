@@ -34,8 +34,9 @@ frontend/src/assets/vite.svg
 frontend/public/icons.svg
 frontend/README.md
 
-# Test scripts
+# Ad-hoc test scripts (the real test suite lives in backend/tests/)
 test_*.py
+!backend/tests/test_*.py
 
 # Build output (served by Flask in production)
 backend/static/

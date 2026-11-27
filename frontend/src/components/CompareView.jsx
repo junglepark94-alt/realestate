@@ -1,37 +1,34 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import {
   LineChart, Line, XAxis, YAxis, CartesianGrid,
   Tooltip, ResponsiveContainer,
 } from 'recharts';
 import { fetchTransactions } from '../api';
 import { getAreaType, areaLabel } from '../utils/areaType';
+import { formatEok1, formatAxisEok, shortMonth, shortDate, monthTooltipLabel } from '../utils/format';
+import { monthlySummary } from '../utils/stats';
+import { CHART_MARGIN, GRID_PROPS, X_AXIS_PROPS, Y_AXIS_PROPS, TOOLTIP_STYLE } from '../utils/chartTheme';
 
 const COLORS = ['#3182f6', '#f04452', '#00c473', '#9263f8'];
 const MAX_SELECT = 4;
-
-const formatPrice = (v) => `${(v / 10000).toFixed(1)}억`;
-const formatAxisPrice = (v) => {
-  const eok = v / 10000;
-  return Number.isInteger(eok) ? `${eok}` : eok.toFixed(1);
-};
+const PREFERRED_TYPE = '84';
 
 function CompareView({ apartments, initialId }) {
   const [selectedIds, setSelectedIds] = useState(initialId ? [initialId] : []);
   const [dataMap, setDataMap] = useState({});
-  const [loadingIds, setLoadingIds] = useState([]);
-  const [areaType, setAreaType] = useState('84');
+  const [areaTypePick, setAreaType] = useState(PREFERRED_TYPE);
+  const requested = useRef(new Set()); // 요청을 보낸 단지 id (중복 요청 방지)
 
   // Fetch transactions for newly selected apartments
   useEffect(() => {
     for (const id of selectedIds) {
-      if (dataMap[id] !== undefined || loadingIds.includes(id)) continue;
-      setLoadingIds((prev) => [...prev, id]);
+      if (requested.current.has(id)) continue;
+      requested.current.add(id);
       fetchTransactions(id, 24)
-        .then((d) => setDataMap((prev) => ({ ...prev, [id]: d.transactions || [] })))
-        .catch(() => setDataMap((prev) => ({ ...prev, [id]: [] })))
-        .finally(() => setLoadingIds((prev) => prev.filter((x) => x !== id)));
+        .then((d) => d.transactions || [])
+        .catch(() => [])
+        .then((txs) => setDataMap((prev) => ({ ...prev, [id]: txs })));
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedIds]);
 
   const toggle = (id) => {
@@ -54,30 +51,23 @@ function CompareView({ apartments, initialId }) {
     return [...s].sort((a, b) => Number(a) - Number(b));
   }, [selectedIds, dataMap]);
 
-  useEffect(() => {
-    if (availableTypes.length > 0 && !availableTypes.includes(areaType)) {
-      setAreaType(availableTypes.includes('84') ? '84' : availableTypes[0]);
-    }
-  }, [availableTypes, areaType]);
+  // 고른 면적이 선택 단지들에 없으면 84 → 첫 번째 면적 순으로 대체
+  const areaType = availableTypes.length === 0 || availableTypes.includes(areaTypePick)
+    ? areaTypePick
+    : availableTypes.includes(PREFERRED_TYPE) ? PREFERRED_TYPE : availableTypes[0];
 
   // Merge monthly averages of each apartment into one series
   const chartData = useMemo(() => {
     const byMonth = {};
     for (const id of selectedIds) {
       const txs = (dataMap[id] || []).filter((t) => getAreaType(t.area) === areaType);
-      const monthly = {};
-      for (const t of txs) {
-        if (!monthly[t.dealMonth]) monthly[t.dealMonth] = [];
-        monthly[t.dealMonth].push(t.price);
-      }
-      for (const [m, prices] of Object.entries(monthly)) {
-        if (!byMonth[m]) byMonth[m] = { month: m };
-        byMonth[m][id] = Math.round(prices.reduce((s, p) => s + p, 0) / prices.length);
+      for (const { month, avg } of monthlySummary(txs)) {
+        (byMonth[month] ||= { month })[id] = avg;
       }
     }
     return Object.values(byMonth)
       .sort((a, b) => a.month.localeCompare(b.month))
-      .map((d) => ({ ...d, label: d.month.slice(2).replace('-', '.') }));
+      .map((d) => ({ ...d, label: shortMonth(d.month) }));
   }, [selectedIds, dataMap, areaType]);
 
   // Latest deal per selected apartment (for the legend summary)
@@ -91,7 +81,7 @@ function CompareView({ apartments, initialId }) {
   }, [selectedIds, dataMap, areaType]);
 
   const nameOf = (id) => apartments.find((a) => a.id === id)?.name || id;
-  const isLoading = loadingIds.length > 0;
+  const isLoading = selectedIds.some((id) => dataMap[id] === undefined);
 
   // Group apartments by gu for the picker
   const grouped = useMemo(() => {
@@ -162,33 +152,14 @@ function CompareView({ apartments, initialId }) {
           ) : (
             <div className="chart-wrap">
               <ResponsiveContainer width="100%" height={300}>
-                <LineChart data={chartData} margin={{ top: 8, right: 12, left: -8, bottom: 0 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#f2f4f6" vertical={false} />
-                  <XAxis
-                    dataKey="label"
-                    tick={{ fontSize: 11, fill: '#8b95a1' }}
-                    tickLine={false}
-                    axisLine={{ stroke: '#e5e8eb' }}
-                    interval="preserveStartEnd"
-                  />
-                  <YAxis
-                    tickFormatter={formatAxisPrice}
-                    tick={{ fontSize: 11, fill: '#8b95a1' }}
-                    tickLine={false}
-                    axisLine={false}
-                    width={42}
-                    unit="억"
-                    domain={['auto', 'auto']}
-                  />
+                <LineChart data={chartData} margin={CHART_MARGIN}>
+                  <CartesianGrid {...GRID_PROPS} />
+                  <XAxis {...X_AXIS_PROPS} />
+                  <YAxis {...Y_AXIS_PROPS} tickFormatter={formatAxisEok} />
                   <Tooltip
-                    formatter={(v, name) => [formatPrice(v), nameOf(name)]}
-                    labelFormatter={(l) => `20${l.replace('.', '년 ')}월`}
-                    contentStyle={{
-                      fontSize: '13px',
-                      borderRadius: '12px',
-                      border: 'none',
-                      boxShadow: '0 8px 24px rgba(25, 31, 40, 0.12)',
-                    }}
+                    formatter={(v, name) => [formatEok1(v), nameOf(name)]}
+                    labelFormatter={monthTooltipLabel}
+                    contentStyle={TOOLTIP_STYLE}
                   />
                   {selectedIds.map((id, i) => (
                     <Line
@@ -218,8 +189,8 @@ function CompareView({ apartments, initialId }) {
                   <span className="compare-legend-name">{nameOf(id)}</span>
                   {last ? (
                     <span className="compare-legend-price">
-                      {formatPrice(last.price)}
-                      <span className="compare-legend-date"> · {last.date.slice(2).replace(/-/g, '.')} · {last.floor}층</span>
+                      {formatEok1(last.price)}
+                      <span className="compare-legend-date"> · {shortDate(last.date)} · {last.floor}층</span>
                     </span>
                   ) : (
                     <span className="compare-legend-date">거래 없음</span>

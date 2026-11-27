@@ -1,4 +1,6 @@
 import os
+import json
+import hashlib
 import logging
 import requests
 import urllib3
@@ -6,7 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from bs4 import BeautifulSoup
 from datetime import datetime, timedelta
 from dateutil.relativedelta import relativedelta
-from config import PUBLIC_DATA_API_KEY
+from config import APARTMENTS, PUBLIC_DATA_API_KEY
 import cache
 
 # TLS verification is ON by default (data.go.kr has a valid cert). Set
@@ -21,10 +23,23 @@ BASE_URL = "https://apis.data.go.kr/1613000/RTMSDataSvcAptTrade/getRTMSDataSvcAp
 CACHE_TTL_TRANSACTIONS = timedelta(days=7)
 
 
-def _fetch_month(lawd_cd: str, deal_ymd: str) -> list[dict]:
+PAGE_SIZE = 1000
+MAX_PAGES = 10  # 10,000건/구/월 — 서울 어느 구도 넘지 않는 안전 상한
+
+
+def _redact(msg) -> str:
+    """Strip the API key from error text (requests errors include the full URL)."""
+    text = str(msg)
+    return text.replace(PUBLIC_DATA_API_KEY, "***") if PUBLIC_DATA_API_KEY else text
+
+
+def _fetch_page(lawd_cd: str, deal_ymd: str, page_no: int) -> tuple[list[dict], int]:
+    """One page of RTMS results → (items, totalCount)."""
+    # serviceKey stays in the URL as-is: data.go.kr keys are often pre-encoded
+    # and `params=` would double-encode them.
     url = (
         f"{BASE_URL}?serviceKey={PUBLIC_DATA_API_KEY}"
-        f"&LAWD_CD={lawd_cd}&DEAL_YMD={deal_ymd}&pageNo=1&numOfRows=1000"
+        f"&LAWD_CD={lawd_cd}&DEAL_YMD={deal_ymd}&pageNo={page_no}&numOfRows={PAGE_SIZE}"
     )
     resp = requests.get(url, timeout=10, verify=_VERIFY_SSL)
     resp.raise_for_status()
@@ -32,78 +47,173 @@ def _fetch_month(lawd_cd: str, deal_ymd: str) -> list[dict]:
 
     result_code = soup.select_one("resultCode")
     if result_code and result_code.text.strip() not in ("00", "000"):
-        return []
+        msg = soup.select_one("resultMsg")
+        # e.g. 22 = LIMITED_NUMBER_OF_SERVICE_REQUESTS_EXCEEDS (daily quota)
+        logger.warning(
+            f"[transactions] {lawd_cd} {deal_ymd} API error {result_code.text.strip()}: "
+            f"{msg.text.strip() if msg else ''}"
+        )
+        return [], 0
 
-    items = []
-    for item in soup.select("item"):
-        items.append({tag.name: tag.text.strip() for tag in item.find_all()})
+    items = [{tag.name: tag.text.strip() for tag in item.find_all()} for item in soup.select("item")]
+    total = soup.select_one("totalCount")
+    try:
+        total_count = int(total.text) if total else len(items)
+    except ValueError:
+        total_count = len(items)
+    return items, total_count
+
+
+def _fetch_month(lawd_cd: str, deal_ymd: str) -> list[dict]:
+    """All trades in a 구 for one month, following pagination."""
+    items, total = _fetch_page(lawd_cd, deal_ymd, 1)
+    page_no = 1
+    while len(items) < total and page_no < MAX_PAGES:
+        page_no += 1
+        more, _ = _fetch_page(lawd_cd, deal_ymd, page_no)
+        if not more:
+            break
+        items.extend(more)
     return items
+
+
+def _to_float(v) -> float:
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+# --- 구·월 단위 원천 캐시 ---
+# 여러 단지가 같은 구(lawd_cd)를 공유하므로 API 응답은 (구, 월) 단위로 캐시한다.
+# 신고기한(30일)이 지난 달은 거의 바뀌지 않으므로 최근 RECENT_MONTHS개월만 다시 받는다.
+RECENT_MONTHS = 3
+MONTH_REFRESH_TTL = timedelta(hours=1)  # 같은 갱신 회차에서 같은 구를 다시 받지 않도록
+_SLIM_FIELDS = (
+    "aptNm", "umdNm", "buildYear", "dealAmount", "dealYear", "dealMonth",
+    "dealDay", "excluUseAr", "floor", "cdealType",
+)
+
+
+def _matches(item: dict, cfg: dict) -> bool:
+    if item.get("cdealType", "").strip() == "O":  # 해제(취소)된 거래
+        return False
+    if cfg.get("search_dong") and item.get("umdNm", "").strip() != cfg["search_dong"]:
+        return False
+    if cfg.get("search_build_year") and item.get("buildYear", "").strip() != cfg["search_build_year"]:
+        return False
+    apt_name = item.get("aptNm", "")
+    return any(name in apt_name for name in cfg["search_names"])
+
+
+def _district_configs(apt_config: dict) -> list[dict]:
+    """All tracked apartments in the same 구 (so one cached month serves them all)."""
+    lawd_cd = apt_config["lawd_cd"]
+    cfgs = [a for a in APARTMENTS.values() if a.get("lawd_cd") == lawd_cd]
+    if apt_config not in cfgs:
+        cfgs.append(apt_config)
+    return cfgs
+
+
+def _filters_signature(cfgs: list[dict]) -> str:
+    """Changes when a 구's apartment filters change → stale month caches are ignored."""
+    spec = sorted(
+        json.dumps([sorted(c["search_names"]), c.get("search_dong"), c.get("search_build_year")],
+                   ensure_ascii=False)
+        for c in cfgs
+    )
+    return hashlib.sha1("|".join(spec).encode("utf-8")).hexdigest()[:8]
+
+
+def _age(cached: dict) -> timedelta:
+    try:
+        at = datetime.fromisoformat(cached.get("_cached_at", "2000-01-01"))
+        if at.tzinfo is None:
+            at = at.astimezone()
+        return datetime.now().astimezone() - at
+    except (TypeError, ValueError):
+        return timedelta.max
+
+
+def _district_month(apt_config: dict, ymd: str, recent: bool) -> list[dict] | None:
+    """Trades in this 구·월 for any tracked apartment (slim dicts), or None if unavailable."""
+    cfgs = _district_configs(apt_config)
+    lawd_cd = apt_config["lawd_cd"]
+    key = f"rtms_{lawd_cd}_{ymd}_{_filters_signature(cfgs)}"
+    cached = cache.read_json(key)
+    if cached is not None and (not recent or _age(cached) < MONTH_REFRESH_TTL):
+        return cached["items"]
+
+    try:
+        raw = _fetch_month(lawd_cd, ymd)
+    except Exception as e:
+        logger.warning(f"[transactions] {lawd_cd} {ymd} fetch failed: {_redact(e)}")
+        return cached["items"] if cached is not None else None  # 실패 시 이전 값 사용
+
+    items = [
+        {f: it.get(f, "") for f in _SLIM_FIELDS}
+        for it in raw
+        if any(_matches(it, c) for c in cfgs)
+    ]
+    cache.write_json(key, {"_cached_at": datetime.now().astimezone().isoformat(), "items": items})
+    return items
+
+
+def _to_transaction(item: dict) -> dict:
+    deal_amount = item.get("dealAmount", "0").replace(",", "").strip()
+    try:
+        price = int(deal_amount)
+    except ValueError:
+        price = 0
+    year = item.get("dealYear", "")
+    month = item.get("dealMonth", "").zfill(2)
+    return {
+        "date": f"{year}-{month}-{item.get('dealDay', '').zfill(2)}",
+        "price": price,
+        "area": _to_float(item.get("excluUseAr")),
+        "floor": item.get("floor", ""),
+        "buildYear": item.get("buildYear", ""),
+        "aptName": item.get("aptNm", ""),
+        "dealMonth": f"{year}-{month}",
+    }
 
 
 def get_transactions(apt_config: dict, months: int = 12, force_refresh: bool = False, apt_id: str = "") -> list[dict]:
     apt_name_key = apt_id or apt_config["search_names"][0].replace(" ", "")
     cache_key = f"transactions_{apt_name_key}_{months}"
+    old = cache.read_json(cache_key)
 
     # Return cache unless forced
-    if not force_refresh:
-        cached = cache.read_json(cache_key)
-        if cached:
-            try:
-                cached_at = datetime.fromisoformat(cached.get("_cached_at", "2000-01-01"))
-                if cached_at.tzinfo is None:
-                    cached_at = cached_at.astimezone()
-                if datetime.now().astimezone() - cached_at < CACHE_TTL_TRANSACTIONS:
-                    logger.info(f"[transactions] Cache hit for {apt_name_key} ({len(cached['data'])} items)")
-                    return cached["data"]
-            except Exception:
-                pass
+    if not force_refresh and old and _age(old) < CACHE_TTL_TRANSACTIONS:
+        logger.info(f"[transactions] Cache hit for {apt_name_key} ({len(old['data'])} items)")
+        return old["data"]
 
-    lawd_cd = apt_config["lawd_cd"]
-    search_names = apt_config["search_names"]
-    search_dong = apt_config.get("search_dong")
-    search_build_year = apt_config.get("search_build_year")
     now = datetime.now()
-
     ymds = [(now - relativedelta(months=i)).strftime("%Y%m") for i in range(months)]
 
-    def _safe_fetch(ymd):
-        # Isolate per-month failures so one bad month doesn't void the whole range.
-        try:
-            return _fetch_month(lawd_cd, ymd)
-        except Exception as e:
-            logger.warning(f"[transactions] {lawd_cd} {ymd} fetch failed: {e}")
-            return []
-
     with ThreadPoolExecutor(max_workers=6) as pool:
-        results = list(pool.map(_safe_fetch, ymds))
+        results = list(pool.map(
+            lambda i: _district_month(apt_config, ymds[i], recent=i < RECENT_MONTHS),
+            range(months),
+        ))
+
+    old_data = old.get("data", []) if old else []
+    if all(r is None for r in results):
+        # API 전체 장애(네트워크·SSL·키 만료 등): 빈 목록으로 기존 캐시를 덮어쓰지 않는다.
+        logger.error(f"[transactions] All {months} months failed for {apt_name_key} — keeping old cache")
+        return old_data
 
     all_items = []
-    for items in results:
-        for item in items:
-            apt_name = item.get("aptNm", "")
-            if search_dong and item.get("umdNm", "").strip() != search_dong:
-                continue
-            if search_build_year and item.get("buildYear", "").strip() != search_build_year:
-                continue
-            if any(name in apt_name for name in search_names):
-                deal_amount = item.get("dealAmount", "0").replace(",", "").strip()
-                try:
-                    price = int(deal_amount)
-                except ValueError:
-                    price = 0
-                all_items.append({
-                    "date": f"{item.get('dealYear', '')}-{item.get('dealMonth', '').zfill(2)}-{item.get('dealDay', '').zfill(2)}",
-                    "price": price,
-                    "area": float(item.get("excluUseAr", "0")),
-                    "floor": item.get("floor", ""),
-                    "buildYear": item.get("buildYear", ""),
-                    "aptName": apt_name,
-                    "dealMonth": f"{item.get('dealYear', '')}-{item.get('dealMonth', '').zfill(2)}",
-                })
+    for ymd, items in zip(ymds, results):
+        if items is None:
+            # 이 달만 실패: 이전 결과에서 같은 달 거래를 가져와 빈 구멍을 막는다
+            deal_month = f"{ymd[:4]}-{ymd[4:]}"
+            all_items.extend(t for t in old_data if t.get("dealMonth") == deal_month)
+            continue
+        all_items.extend(_to_transaction(it) for it in items if _matches(it, apt_config))
 
     all_items.sort(key=lambda x: x["date"])
 
-    # Write cache (tz-aware timestamp)
     cache.write_json(cache_key, {
         "_cached_at": datetime.now().astimezone().isoformat(),
         "data": all_items,
@@ -112,10 +222,7 @@ def get_transactions(apt_config: dict, months: int = 12, force_refresh: bool = F
     return all_items
 
 
-def get_monthly_summary(apt_config: dict = None, months: int = 12, transactions: list[dict] | None = None) -> list[dict]:
-    if transactions is None:
-        transactions = get_transactions(apt_config, months)
-
+def get_monthly_summary(transactions: list[dict]) -> list[dict]:
     monthly: dict[str, list[int]] = {}
     for t in transactions:
         key = t["dealMonth"]

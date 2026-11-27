@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useMemo } from 'react';
 import { maxLoan, effectiveLtv, amortizationSummary } from '../utils/loan';
 
 const TERMS = [10, 15, 20, 30, 40];
@@ -21,25 +21,29 @@ function LoanSimulator({ defaultPrice, areaType }) {
   const [firstHome, setFirstHome] = useState(false);
   const [rate, setRate] = useState(String(DEFAULT_RATE));
   const [years, setYears] = useState(30);
-  const [loan, setLoan] = useState(0);
+  // 사용자가 슬라이더로 고른 대출금. 어떤 한도(max) 기준으로 골랐는지 함께 저장해서
+  // 한도가 바뀌면(집값·생애최초 변경) 자동으로 새 최대치를 따르게 한다.
+  const [loanPick, setLoanPick] = useState({ forMax: null, value: 0 });
   // 평상시 접힌 상태, 헤더 클릭으로 펼침 (단지 변경에도 유지)
   const [open, setOpen] = useState(false);
 
   const price = Math.max(0, Number(priceInput) || 0);
 
-  // 단지·면적이 바뀌면(=defaultPrice 변경) 집값을 자동 실거래가로 리셋
-  useEffect(() => {
+  // 단지·면적이 바뀌면(=defaultPrice 변경) 집값을 자동 실거래가로 리셋.
+  // effect 대신 렌더 중에 이전 값과 비교해 갱신 (React 권장 패턴, 이중 렌더 방지)
+  const priceSource = `${defaultPrice ?? ''}|${areaType}`;
+  const [prevPriceSource, setPrevPriceSource] = useState(priceSource);
+  if (priceSource !== prevPriceSource) {
+    setPrevPriceSource(priceSource);
     setPriceInput(defaultPrice ? String(defaultPrice) : '');
-  }, [defaultPrice, areaType]);
+  }
 
   const maxAvailable = useMemo(() => maxLoan(price, { firstHome }), [price, firstHome]);
 
-  // 한도가 바뀌면 대출금을 최대치로 맞춤(집값·생애최초 변경 시). 금리/기간은 영향 없음.
-  useEffect(() => {
-    setLoan(maxAvailable);
-  }, [maxAvailable]);
-
-  const loanClamped = Math.min(loan, maxAvailable);
+  const loanClamped = loanPick.forMax === maxAvailable
+    ? Math.min(loanPick.value, maxAvailable)
+    : maxAvailable;
+  const setLoan = (value) => setLoanPick({ forMax: maxAvailable, value });
   const cashNeeded = Math.max(0, price - loanClamped);
   const ltvPct = effectiveLtv(price, loanClamped);
   const { monthly, totalPayment, totalInterest } = useMemo(

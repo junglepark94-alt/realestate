@@ -1,5 +1,12 @@
 import { useState, useMemo } from 'react';
 import { areaLabel, supplyLabel } from '../utils/areaType';
+import { formatEok1 } from '../utils/format';
+
+const IS_MOBILE = typeof navigator !== 'undefined'
+  && /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
+const naverArticleUrl = (articleNo) => (IS_MOBILE
+  ? `https://m.land.naver.com/article/info/${articleNo}`
+  : `https://new.land.naver.com/article/${articleNo}`);
 
 function formatPriceToEok(priceStr) {
   if (!priceStr) return '';
@@ -12,7 +19,7 @@ function formatPriceToEok(priceStr) {
 function formatSinglePrice(s) {
   const num = Number(s.replace(/,/g, ''));
   if (isNaN(num) || num === 0) return s;
-  return `${(num / 10000).toFixed(1)}억`;
+  return formatEok1(num);
 }
 
 const INITIAL_VISIBLE = 10;
@@ -33,7 +40,7 @@ function formatUpdatedAt(iso) {
 }
 
 function ListingTable({
-  aptName, listings, loading, error, updatedAt,
+  listings, loading, error, updatedAt,
   onRefresh, refreshing, refreshDisabled, refreshNote,
 }) {
   const [tradeFilter, setTradeFilter] = useState('매매');
@@ -135,9 +142,7 @@ function ListingTable({
                 <span>{l.articleConfirmYmd}</span>
                 {l.articleFeatureDesc && <span className="listing-has-desc">i</span>}
                 <a
-                  href={/iPhone|iPad|iPod|Android/i.test(navigator.userAgent)
-                    ? `https://m.land.naver.com/article/info/${l.articleNo}`
-                    : `https://new.land.naver.com/article/${l.articleNo}`}
+                  href={naverArticleUrl(l.articleNo)}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="listing-link"

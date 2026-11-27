@@ -58,55 +58,47 @@ def refresh_all() -> bool:
         return False
 
     try:
-        # Import here to avoid circular imports
-        from services.naver_land import _fetch_listings_old_domain, _write_cache
-        from services.public_data import get_transactions, get_monthly_summary
+        from services.naver_land import close_browser
 
         logger.info("[scheduler] === Starting full data refresh ===")
         start = time.time()
 
-        for apt_id, apt in APARTMENTS.items():
-            # Fetch listings and transactions in parallel (independent data sources)
-            tx_result = [None, None]  # [data, error]
-
-            def _fetch_tx(aid=apt_id, acfg=apt):
-                try:
-                    logger.info(f"[scheduler] Refreshing transactions for {aid}")
-                    data = get_transactions(acfg, months=24, force_refresh=True, apt_id=aid)
-                    tx_result[0] = len(data)
-                    logger.info(f"[scheduler] {aid} transactions: {len(data)}")
-                except Exception as e:
-                    tx_result[1] = e
-                    logger.error(f"[scheduler] {aid} transactions error: {e}")
-
-            tx_thread = threading.Thread(target=_fetch_tx)
+        for apt_id in APARTMENTS:
+            # Transactions (public API) run alongside the listings scrape (Naver)
+            tx_thread = threading.Thread(target=_refresh_transactions, args=(apt_id,))
             tx_thread.start()
-
-            # Listings run on main refresh thread (Playwright has its own lock)
-            try:
-                logger.info(f"[scheduler] Refreshing listings for {apt_id}")
-                listings = _fetch_listings_old_domain(
-                    apt["name"], apt["complex_no"], query=apt.get("naver_query")
-                )
-                if listings:
-                    _write_cache(f"listings_{apt_id}", {"listings": listings})
-                    logger.info(f"[scheduler] {apt_id} listings: {len(listings)}")
-                else:
-                    logger.warning(f"[scheduler] {apt_id} listings: 0 (kept old cache)")
-            except Exception as e:
-                logger.error(f"[scheduler] {apt_id} listings error: {e}")
-
-            # Wait for transactions to finish before moving to next apartment
+            _refresh_listings(apt_id)
             tx_thread.join()
 
         elapsed = time.time() - start
         logger.info(f"[scheduler] === Refresh complete in {elapsed:.1f}s ===")
         return True
     finally:
-        from services.naver_land import close_browser
         close_browser()
-        _is_refreshing = False
+        with _refresh_lock:
+            _is_refreshing = False
         cache.release_lock("refresh")
+
+
+def _refresh_listings(apt_id: str) -> int:
+    """Re-scrape one apartment's listings. Returns the count (0 on failure)."""
+    from services.naver_land import refresh_listings
+    try:
+        count = refresh_listings(apt_id)
+        logger.info(f"[refresh] {apt_id} listings: {count}")
+        return count
+    except Exception as e:
+        logger.error(f"[refresh] {apt_id} listings error: {e}")
+        return 0
+
+
+def _refresh_transactions(apt_id: str) -> None:
+    from services.public_data import get_transactions
+    try:
+        data = get_transactions(APARTMENTS[apt_id], months=24, force_refresh=True, apt_id=apt_id)
+        logger.info(f"[refresh] {apt_id} transactions: {len(data)}")
+    except Exception as e:
+        logger.error(f"[refresh] {apt_id} transactions error: {e}")
 
 
 # --- Manual single-apartment refresh (새로고침 버튼) ---
@@ -140,7 +132,6 @@ def start_manual_refresh(apt_id: str) -> str:
     "busy" (another apartment is refreshing) or "cooldown".
     """
     global _manual_running
-    apt = APARTMENTS[apt_id]
     with _manual_lock:
         if _manual_running == apt_id:
             return "running"
@@ -153,30 +144,19 @@ def start_manual_refresh(apt_id: str) -> str:
 
     def _run():
         global _manual_running
-        from services.naver_land import _fetch_listings_old_domain, _write_cache, close_browser
-        from services.public_data import get_transactions
+        from services.naver_land import close_browser
 
         count = 0
         try:
             logger.info(f"[manual] Refreshing {apt_id}")
-            # Playwright has its own lock, so this waits if the daily refresh is scraping
-            listings = _fetch_listings_old_domain(
-                apt["name"], apt["complex_no"], query=apt.get("naver_query")
-            )
-            count = len(listings)
-            if listings:
-                _write_cache(f"listings_{apt_id}", {"listings": listings})
-            else:
-                logger.warning(f"[manual] {apt_id} listings: 0 (kept old cache)")
-            try:
-                get_transactions(apt, months=24, force_refresh=True, apt_id=apt_id)
-            except Exception as e:
-                logger.error(f"[manual] {apt_id} transactions error: {e}")
+            # Scrapes queue on the single Playwright thread, so this waits its
+            # turn if the daily refresh is mid-scrape.
+            count = _refresh_listings(apt_id)
+            _refresh_transactions(apt_id)
             logger.info(f"[manual] {apt_id} done: {count} listings")
-        except Exception as e:
-            logger.error(f"[manual] {apt_id} error: {e}")
         finally:
-            close_browser()
+            if not _is_refreshing:  # the full refresh closes it when it finishes
+                close_browser()
             with _manual_lock:
                 _manual_last[apt_id] = {"at": time.time(), "ok": count > 0, "listings": count}
                 _manual_running = None
