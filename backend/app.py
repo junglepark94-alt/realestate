@@ -129,6 +129,12 @@ def search_apartments():
     ]})
 
 
+@app.route("/api/apartments/limits")
+def apartment_limits():
+    """화면에서 추가한 단지 수와 상한 (하루 한도는 없음, 전체 개수만 제한)."""
+    return jsonify({"custom": apartments_store.custom_count(), "max": apartments_store.MAX_CUSTOM})
+
+
 @app.route("/api/apartments/candidates", methods=["POST"])
 def apartment_candidates():
     body = request.get_json(silent=True) or {}

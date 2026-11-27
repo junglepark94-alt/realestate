@@ -1814,3 +1814,12 @@ tbody tr:last-child td {
   font-weight: 400;
   color: var(--primary);
 }
+
+.add-limit {
+  margin: 0 0 12px;
+  font-size: 13px;
+  color: var(--text);
+}
+
+.add-limit b { color: var(--text-h); }
+.add-limit.full { color: #f04452; }

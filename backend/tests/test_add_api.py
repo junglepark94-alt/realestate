@@ -171,3 +171,10 @@ def test_add_coerces_build_year_and_names_to_text(client):
     cfg = config.APARTMENTS["naver-90001"]
     assert cfg["search_build_year"] == "2010"
     assert cfg["search_names"] == ["새단지푸르지오"]
+
+
+def test_limits_endpoint(client):
+    assert client.get("/api/apartments/limits").get_json() == {"custom": 0, "max": 20}
+    client.get("/api/apartments/search?q=새단지")
+    _add(client)
+    assert client.get("/api/apartments/limits").get_json() == {"custom": 1, "max": 20}

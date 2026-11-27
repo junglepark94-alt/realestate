@@ -1,5 +1,7 @@
-import { useState } from 'react';
-import { searchComplexes, fetchNameCandidates, addApartment } from '../api';
+import { useEffect, useState } from 'react';
+import {
+  searchComplexes, fetchNameCandidates, addApartment, fetchAddLimits,
+} from '../api';
 
 // 고른 후보들의 건축년도가 모두 같을 때만 그 값을 실거래가 필터로 쓴다
 function commonBuildYear(candidates, names) {
@@ -16,6 +18,12 @@ function AddApartmentSheet({ onClose, onAdded, onExisting }) {
   const [busy, setBusy] = useState(null); // 'search' | complexNo(추가 중)
   const [error, setError] = useState(null);
   const [confirm, setConfirm] = useState(null); // { complex, candidates, picked: Set }
+  const [limits, setLimits] = useState(null); // { custom, max }
+
+  useEffect(() => {
+    fetchAddLimits().then(setLimits).catch(() => setLimits(null));
+  }, []);
+  const full = limits != null && limits.custom >= limits.max;
 
   const search = async (e) => {
     e.preventDefault();
@@ -102,6 +110,15 @@ function AddApartmentSheet({ onClose, onAdded, onExisting }) {
           <button type="button" className="popup-close" onClick={onClose} aria-label="닫기">&times;</button>
         </div>
 
+        {limits && (
+          <p className={`add-limit ${full ? 'full' : ''}`}>
+            추가한 단지 <b>{limits.custom}</b> / {limits.max}
+            {full
+              ? ' · 더 추가하려면 추가한 단지를 지워 주세요'
+              : ` · ${limits.max - limits.custom}개 더 추가할 수 있어요`}
+          </p>
+        )}
+
         {!confirm && (
           <>
             <form className="add-search" onSubmit={search}>
@@ -140,7 +157,7 @@ function AddApartmentSheet({ onClose, onAdded, onExisting }) {
                       type="button"
                       className={`add-result-btn ${r.existingId ? 'existing' : ''}`}
                       onClick={() => pick(r)}
-                      disabled={busy !== null}
+                      disabled={busy !== null || (full && !r.existingId)}
                     >
                       {r.existingId ? '이미 있음' : busy === r.complexNo ? '확인 중…' : '추가'}
                     </button>

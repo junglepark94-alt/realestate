@@ -51,6 +51,10 @@ def load_custom() -> None:
     logger.info(f"[apartments] Loaded {len(store['ids'])} custom apartments")
 
 
+def custom_count() -> int:
+    return len(_read_store()["ids"])
+
+
 def is_custom(apt_id: str) -> bool:
     return bool(APARTMENTS.get(apt_id, {}).get("custom"))
 

@@ -38,3 +38,6 @@ export const addApartment = (complexNo, query, searchNames, buildYear) =>
     .then(r => r.data));
 
 export const deleteApartment = (id) => withError(api.delete(`/apartments/${id}`).then(r => r.data));
+
+// 화면에서 추가한 단지 수와 상한 { custom, max }
+export const fetchAddLimits = () => api.get('/apartments/limits').then(r => r.data);
