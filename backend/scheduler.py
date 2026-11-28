@@ -208,12 +208,18 @@ def alerts_due(now: datetime, last_run: str | None) -> bool:
 
 
 def run_alerts(now: datetime | None = None) -> int:
-    """🔔 켠 단지마다 최신 실거래를 다시 받아 새 거래·정정·해제를 보낸다. 확인한 단지 수 반환."""
+    """🔔 켠 단지마다 최신 실거래를 다시 받아 새 거래·정정·해제를 보낸다. 확인한 단지 수 반환.
+
+    보낼 게 하나도 없으면 "오늘은 없었어요"를, 실거래 API가 전부 실패했으면
+    "받아오지 못했어요"를 한 번 보낸다 (API가 죽어 있을 때 '없었다'고 하지 않도록)."""
     import alerts
+    from services import public_data
     from services.public_data import get_transactions
 
     now = now or datetime.now(KST)
-    checked = 0
+    ok_before = public_data.api_status["okCount"]
+    err_before = public_data.api_status["errorCount"]
+    checked, sent_any, names = 0, False, []
     for apt_id in alerts.enabled_ids():
         apt = APARTMENTS.get(apt_id)
         if not apt:
@@ -227,8 +233,15 @@ def run_alerts(now: datetime | None = None) -> int:
                 f"{len(r['cancelled'])} cancelled"
             )
             checked += 1
+            sent_any = sent_any or r["sent"]
+            names.append(apt["name"])
         except Exception as e:
             logger.error(f"[alerts] {apt_id} error: {e}")
+
+    if not sent_any:
+        api_failed = (public_data.api_status["errorCount"] > err_before
+                      and public_data.api_status["okCount"] == ok_before)
+        alerts.send_daily_summary(names, api_failed)
     cache.write_json(_ALERTS_LAST_RUN_KEY, {"date": now.date().isoformat()})
     return checked
 
