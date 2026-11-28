@@ -39,10 +39,11 @@ class RtmsApiError(Exception):
 
 
 # 마지막 RTMS 응답 상태 (진단용, /api/status/rtms). 키는 절대 담지 않는다.
-api_status = {"lastOkAt": None, "lastError": None}
+api_status = {"lastOkAt": None, "lastError": None, "okCount": 0, "errorCount": 0}
 
 
 def _record_error(lawd_cd: str, deal_ymd: str, code: str, msg: str) -> None:
+    api_status["errorCount"] += 1
     api_status["lastError"] = {
         "at": datetime.now().astimezone().isoformat(timespec="seconds"),
         "lawdCd": lawd_cd, "ym": deal_ymd, "code": code, "msg": _redact(msg)[:200],
@@ -85,6 +86,7 @@ def _fetch_page(lawd_cd: str, deal_ymd: str, page_no: int) -> tuple[list[dict], 
         total_count = int(total.text) if total else len(items)
     except ValueError:
         total_count = len(items)
+    api_status["okCount"] += 1
     api_status["lastOkAt"] = datetime.now().astimezone().isoformat(timespec="seconds")
     return items, total_count
 

@@ -276,7 +276,8 @@ def sync_listings():
 def rtms_status():
     """실거래(RTMS) API 마지막 성공 시각과 마지막 오류 (키는 담지 않음)."""
     from services import public_data
-    return jsonify(public_data.api_status)
+    st = public_data.api_status
+    return jsonify({"lastOkAt": st["lastOkAt"], "lastError": st["lastError"]})
 
 
 # --- 실거래 텔레그램 알림 (🔔) ---

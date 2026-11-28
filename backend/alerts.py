@@ -203,6 +203,22 @@ def check(apt_id: str, name: str, transactions: list[dict], today: date | None =
         return result
 
 
+def send_daily_summary(names: list[str], api_failed: bool) -> bool:
+    """10:30 확인에서 보낼 알림이 하나도 없었을 때 보내는 한 줄. 보냈으면 True."""
+    if not is_configured() or not names:
+        return False
+    listed = ", ".join(names)
+    if api_failed:
+        text = f"⚠️ 오늘은 실거래 정보를 받아오지 못했어요 (국토부 API 오류)\n확인 못 한 단지: {listed}"
+    else:
+        text = f"📭 오늘은 새 실거래가 없었어요\n확인한 단지: {listed}"
+    try:
+        send_telegram(text)
+    except AlertSendError:
+        return False
+    return True
+
+
 def _num(s):
     try:
         f = float(s)
