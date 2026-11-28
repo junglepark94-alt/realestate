@@ -246,6 +246,49 @@ def run_alerts(now: datetime | None = None) -> int:
     return checked
 
 
+# --- 실거래 API 복구 알림 ---
+RTMS_WATCH_INTERVAL = 1800  # 장애 중일 때만 30분마다 10건짜리로 확인
+
+
+def _fmt_kst(iso: str) -> str:
+    try:
+        return datetime.fromisoformat(iso).astimezone(KST).strftime("%m/%d %H:%M")
+    except (TypeError, ValueError):
+        return "?"
+
+
+def check_rtms_recovery(now: datetime | None = None) -> bool:
+    """장애로 기록돼 있으면 API를 한 번 불러보고, 되면 텔레그램으로 복구를 알린다.
+
+    알림을 보냈으면 True. 보내지 못하면 장애 기록을 남겨 다음 확인 때 다시 보낸다."""
+    import alerts
+    from dateutil.relativedelta import relativedelta
+    from services import public_data
+
+    down = cache.read_json(public_data.RTMS_DOWN_KEY)
+    if not down:
+        return False
+    now = now or datetime.now(KST)
+    lawd = next((a["lawd_cd"] for a in APARTMENTS.values() if a.get("lawd_cd")), "11380")
+    ym = (now - relativedelta(months=1)).strftime("%Y%m")
+    r = public_data.probe(lawd, ym, 10)
+    if not r.get("ok"):
+        logger.info(f"[rtms] still down: {r.get('code') or r.get('error')}")
+        return False
+    if alerts.is_configured():
+        try:
+            alerts.send_telegram(
+                "✅ 국토부 실거래 API가 복구됐어요\n"
+                f"장애 {_fmt_kst(down.get('since'))} ~ 복구 {now.astimezone(KST).strftime('%m/%d %H:%M')}\n"
+                "빠졌던 거래는 다음 10:30 알림에 함께 보내드려요"
+            )
+        except alerts.AlertSendError:
+            return False
+    cache.delete_json(public_data.RTMS_DOWN_KEY)
+    logger.info("[rtms] recovered")
+    return alerts.is_configured()
+
+
 def start_scheduler():
     """Start the background scheduler.
 
@@ -290,8 +333,17 @@ def start_scheduler():
             if alerts_due(datetime.now(KST), _alerts_last_run()):
                 run_alerts()
 
+    def _rtms_watch_loop():
+        while True:
+            time.sleep(RTMS_WATCH_INTERVAL)
+            try:
+                check_rtms_recovery()
+            except Exception as e:
+                logger.error(f"[rtms] recovery check failed: {type(e).__name__}")
+
     # Daily scheduler (background)
     threading.Thread(target=_daily_loop, daemon=True).start()
+    threading.Thread(target=_rtms_watch_loop, daemon=True).start()
     threading.Thread(target=_alert_loop, daemon=True).start()
 
     logger.info("[scheduler] Scheduler started")
