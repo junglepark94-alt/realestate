@@ -42,8 +42,18 @@ class RtmsApiError(Exception):
 api_status = {"lastOkAt": None, "lastError": None, "okCount": 0, "errorCount": 0}
 
 
+RTMS_DOWN_KEY = "rtms_down"  # 장애가 처음 보인 시각 — 복구 알림을 보낼 때까지 남는다
+
+
 def _record_error(lawd_cd: str, deal_ymd: str, code: str, msg: str) -> None:
     api_status["errorCount"] += 1
+    try:
+        if cache.read_json(RTMS_DOWN_KEY) is None:
+            cache.write_json(RTMS_DOWN_KEY, {
+                "since": datetime.now().astimezone().isoformat(timespec="seconds"), "code": code,
+            })
+    except Exception as e:  # 상태 기록 실패가 실거래 조회를 막으면 안 된다
+        logger.warning(f"[transactions] could not record RTMS outage: {type(e).__name__}")
     api_status["lastError"] = {
         "at": datetime.now().astimezone().isoformat(timespec="seconds"),
         "lawdCd": lawd_cd, "ym": deal_ymd, "code": code, "msg": _redact(msg)[:200],
