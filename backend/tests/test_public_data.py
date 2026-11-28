@@ -1,5 +1,7 @@
 from datetime import datetime
 
+import pytest
+
 from dateutil.relativedelta import relativedelta
 
 import cache
@@ -168,10 +170,46 @@ def test_partial_failure_fills_month_from_old_cache(monkeypatch):
     assert sorted(t["dealMonth"] for t in txs) == [_month_str(ym1)] + [_month_str(ym0)] * 2
 
 
-def test_api_error_code_returns_empty(monkeypatch):
+def test_api_error_code_raises(monkeypatch):
     ymd, _ = _months_ago(0)
     monkeypatch.setattr(pd.requests, "get", FakeAPI({(ymd, 1): _xml([], code="22")}))
-    assert pd._fetch_month("99999", ymd) == []
+    with pytest.raises(pd.RtmsApiError):
+        pd._fetch_month("99999", ymd)
+    assert pd.api_status["lastError"]["code"] == "22"
+
+
+GATEWAY_ERROR = ("<OpenAPI_ServiceResponse><cmmMsgHeader><errMsg>LIMITED_NUMBER_OF_SERVICE_REQUESTS_EXCEEDS_ERROR"
+                 "</errMsg><returnAuthMsg>한도 초과</returnAuthMsg><returnReasonCode>22</returnReasonCode>"
+                 "</cmmMsgHeader></OpenAPI_ServiceResponse>")
+
+
+def test_gateway_error_keeps_cached_deals(monkeypatch):
+    # HTTP 200 + cmmMsgHeader 오류(한도 초과 등)가 와도 최근 달 거래를 0건으로 덮어쓰지 않는다
+    ymd, ym = _months_ago(0)
+    monkeypatch.setattr(pd.requests, "get", FakeAPI({(ymd, 1): _xml([_item(ym=ym), _item(ym=ym, day=9)])}))
+    assert len(pd.get_transactions(APT, months=1, force_refresh=True, apt_id="t")) == 2
+
+    monkeypatch.setattr(pd, "MONTH_REFRESH_TTL", pd.timedelta(0))
+    monkeypatch.setattr(pd.requests, "get", FakeAPI({(ymd, 1): GATEWAY_ERROR}))
+    assert len(pd.get_transactions(APT, months=1, force_refresh=True, apt_id="t")) == 2
+    assert pd.api_status["lastError"]["code"] == "22"
+    assert API_KEY not in str(pd.api_status)
+
+
+def test_empty_district_month_keeps_cached(monkeypatch):
+    # 정상 코드인데 구 전체가 0건으로 오면 이상한 응답 — 이전 값을 지킨다
+    ymd, ym = _months_ago(0)
+    monkeypatch.setattr(pd.requests, "get", FakeAPI({(ymd, 1): _xml([_item(ym=ym)])}))
+    pd.get_transactions(APT, months=1, force_refresh=True, apt_id="t")
+    monkeypatch.setattr(pd, "MONTH_REFRESH_TTL", pd.timedelta(0))
+    monkeypatch.setattr(pd.requests, "get", FakeAPI({}))  # 모든 달 빈 정상 응답
+    assert len(pd.get_transactions(APT, months=1, force_refresh=True, apt_id="t")) == 1
+
+
+def test_build_year_filter_excludes_similar_name():
+    cfg = {"lawd_cd": "99999", "search_names": ["힐스테이트녹번"], "search_build_year": "2019"}
+    assert pd._matches({"aptNm": "힐스테이트녹번", "buildYear": "2019"}, cfg)
+    assert not pd._matches({"aptNm": "힐스테이트녹번역", "buildYear": "2022"}, cfg)
 
 
 def test_api_key_redacted():

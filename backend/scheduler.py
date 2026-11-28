@@ -221,7 +221,7 @@ def run_alerts(now: datetime | None = None) -> int:
         try:
             # 최근 몇 달만 다시 받으므로 빠르다 (지난 달은 구·월 캐시 사용)
             data = get_transactions(apt, months=24, force_refresh=True, apt_id=apt_id)
-            r = alerts.check(apt_id, apt["name"], data)
+            r = alerts.check(apt_id, apt["name"], data, filters=alerts.filters_of(apt))
             logger.info(
                 f"[alerts] {apt_id}: {len(r['new'])} new, {len(r['corrected'])} corrected, "
                 f"{len(r['cancelled'])} cancelled"

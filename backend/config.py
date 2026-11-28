@@ -13,6 +13,8 @@ APARTMENTS = {
         "lawd_cd": "11380",
         "complex_no": "111964",
         "search_names": ["힐스테이트녹번", "힐스테이트 녹번"],
+        # "힐스테이트녹번역"(2022년)도 이름에 포함돼 잡히므로 준공년도로 구분
+        "search_build_year": "2019",
         "hidden_area_types": ["39", "49"],
         "info": {
             "address": "서울시 은평구 녹번동",

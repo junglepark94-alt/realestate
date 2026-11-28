@@ -20,6 +20,7 @@ from dateutil.relativedelta import relativedelta
 import requests
 
 import cache
+from config import APARTMENTS
 
 logger = logging.getLogger(__name__)
 
@@ -97,6 +98,13 @@ def _is_correction(old_key: str, new_key: str) -> bool:
     return len(a) == len(b) and sum(x != y for x, y in zip(a, b)) == 1
 
 
+def filters_of(apt: dict | None) -> str:
+    """How an apartment's deals are picked — a change means dropped deals aren't 해제."""
+    if not apt:
+        return ""
+    return f"{sorted(apt.get('search_names', []))}|{apt.get('search_dong')}|{apt.get('search_build_year')}"
+
+
 def _read_ids() -> list[str]:
     data = cache.read_json(ALERTS_KEY) or {}
     return list(data.get("ids", []))
@@ -116,7 +124,9 @@ def enable(apt_id: str, name: str, transactions: list[dict]) -> None:
     If the confirmation can't be sent, alerts stay off (AlertSendError)."""
     with _lock:
         send_telegram(f"🔔 {name} 실거래 알림을 켰어요")
-        cache.write_json(_seen_key(apt_id), {"keys": [deal_key(t) for t in transactions]})
+        cache.write_json(_seen_key(apt_id), {
+            "keys": [deal_key(t) for t in transactions], "filters": filters_of(APARTMENTS.get(apt_id)),
+        })
         ids = _read_ids()
         if apt_id not in ids:
             ids.append(apt_id)
@@ -129,13 +139,20 @@ def disable(apt_id: str) -> None:
         cache.delete_json(_seen_key(apt_id))
 
 
-def check(apt_id: str, name: str, transactions: list[dict], today: date | None = None) -> dict:
-    """Compare freshly fetched deals with what was seen; send new/corrected/cancelled ones."""
+def check(apt_id: str, name: str, transactions: list[dict], today: date | None = None,
+          filters: str = "") -> dict:
+    """Compare freshly fetched deals with what was seen; send new/corrected/cancelled ones.
+
+    `filters` describes how the apartment's deals are picked (names, dong, build year).
+    When it changed since last time, deals that dropped out are the filter's doing,
+    not 해제, so they are forgotten silently."""
     result = {"new": [], "corrected": [], "cancelled": [], "sent": False}
     if not is_configured() or apt_id not in _read_ids():
         return result
     with _lock:
-        seen = Counter((cache.read_json(_seen_key(apt_id)) or {}).get("keys", []))
+        record = cache.read_json(_seen_key(apt_id)) or {}
+        seen = Counter(record.get("keys", []))
+        filters_changed = record.get("filters") != filters
         if not transactions and seen:
             return result  # 실거래 조회 실패로 보이는 빈 목록 — 해제로 오인하지 않음
 
@@ -150,7 +167,7 @@ def check(apt_id: str, name: str, transactions: list[dict], today: date | None =
 
         cutoff = ((today or date.today()) - relativedelta(months=CANCEL_WINDOW_MONTHS)).isoformat()
         cancelled, corrected = [], []
-        for k in sorted((seen - current).elements()):
+        for k in sorted((seen - current).elements()) if not filters_changed else []:
             d, price, floor, area = (k.split("|") + ["", "", "", ""])[:4]
             tx = {"date": d, "price": _num(price), "floor": floor, "area": _num(area)}
             after = next((t for t in new if _is_correction(k, deal_key(t))), None)
@@ -176,7 +193,7 @@ def check(apt_id: str, name: str, transactions: list[dict], today: date | None =
         except AlertSendError:
             return result  # 본 것을 갱신하지 않음 → 다음 갱신 때 다시 시도
 
-        cache.write_json(_seen_key(apt_id), {"keys": list(current.elements())})
+        cache.write_json(_seen_key(apt_id), {"keys": list(current.elements()), "filters": filters})
         result.update(new=new, corrected=corrected, cancelled=cancelled, sent=bool(messages))
         if messages:
             logger.info(

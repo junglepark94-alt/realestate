@@ -272,6 +272,13 @@ def sync_listings():
     return jsonify({"ok": True, "count": len(data["listings"])})
 
 
+@app.route("/api/status/rtms")
+def rtms_status():
+    """실거래(RTMS) API 마지막 성공 시각과 마지막 오류 (키는 담지 않음)."""
+    from services import public_data
+    return jsonify(public_data.api_status)
+
+
 # --- 실거래 텔레그램 알림 (🔔) ---
 import alerts  # noqa: E402
 
