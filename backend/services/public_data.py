@@ -91,6 +91,41 @@ def _fetch_page(lawd_cd: str, deal_ymd: str, page_no: int) -> tuple[list[dict], 
     return items, total_count
 
 
+def probe(lawd_cd: str, deal_ymd: str, rows: int) -> dict:
+    """진단용 1회 호출: 캐시·상태 기록 없이 API 응답을 그대로 요약한다 (키는 담지 않음)."""
+    url = (
+        f"{BASE_URL}?serviceKey={PUBLIC_DATA_API_KEY}"
+        f"&LAWD_CD={lawd_cd}&DEAL_YMD={deal_ymd}&pageNo=1&numOfRows={rows}"
+    )
+    out = {"lawdCd": lawd_cd, "ym": deal_ymd, "rows": rows}
+    started = datetime.now()
+    try:
+        resp = requests.get(url, timeout=15, verify=_VERIFY_SSL)
+    except Exception as e:
+        out.update(ok=False, error=_redact(f"{type(e).__name__}: {e}")[:200])
+        return out
+    out["ms"] = int((datetime.now() - started).total_seconds() * 1000)
+    out["httpStatus"] = resp.status_code
+    soup = BeautifulSoup(resp.content, "xml")
+
+    def _text(*tags):
+        for t in tags:
+            el = soup.select_one(t)
+            if el:
+                return el.text.strip()
+        return None
+
+    out["code"] = _text("resultCode", "returnReasonCode")
+    out["msg"] = _text("resultMsg", "returnAuthMsg", "errMsg")
+    total = _text("totalCount")
+    out["totalCount"] = int(total) if total and total.isdigit() else None
+    out["items"] = len(soup.select("item"))
+    out["ok"] = resp.status_code == 200 and out["code"] in ("00", "000")
+    if out["code"] is None:
+        out["body"] = _redact(resp.content[:300].decode("utf-8", "replace"))
+    return out
+
+
 def _fetch_month(lawd_cd: str, deal_ymd: str) -> list[dict]:
     """All trades in a 구 for one month, following pagination."""
     items, total = _fetch_page(lawd_cd, deal_ymd, 1)

@@ -280,6 +280,32 @@ def rtms_status():
     return jsonify({"lastOkAt": st["lastOkAt"], "lastError": st["lastError"]})
 
 
+PROBE_COOLDOWN = 30  # seconds — 로그인이 없으니 API 호출량 보호
+_last_probe = [0.0]
+
+
+@app.route("/api/status/rtms/probe", methods=["POST"])
+def rtms_probe():
+    """실거래 API를 진짜 키로 작게 불러본다: 예전에 되던 달(기본 2025-08)과 지난달을 10건씩,
+    지난달은 평소처럼 1000건으로도. 응답 코드만 돌려주고 키·캐시는 건드리지 않는다."""
+    from datetime import datetime as _dt
+    from dateutil.relativedelta import relativedelta
+    from services import public_data
+
+    if time.time() - _last_probe[0] < PROBE_COOLDOWN:
+        return jsonify({"error": "잠시 뒤 다시 시도해 주세요"}), 429
+    _last_probe[0] = time.time()
+    lawd = request.args.get("lawd", "11380")
+    if not (lawd.isdigit() and len(lawd) == 5):
+        return jsonify({"error": "lawd는 5자리 숫자여야 해요"}), 400
+    last_month = (_dt.now() - relativedelta(months=1)).strftime("%Y%m")
+    checks = [(request.args.get("ym", "202508"), 10), (last_month, 10), (last_month, public_data.PAGE_SIZE)]
+    if not all(ym.isdigit() and len(ym) == 6 for ym, _ in checks):
+        return jsonify({"error": "ym은 YYYYMM 형식이어야 해요"}), 400
+    results = [public_data.probe(lawd, ym, rows) for ym, rows in checks]
+    return jsonify({"allOk": all(r["ok"] for r in results), "results": results})
+
+
 # --- 실거래 텔레그램 알림 (🔔) ---
 import alerts  # noqa: E402
 
