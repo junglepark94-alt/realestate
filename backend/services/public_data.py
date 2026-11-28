@@ -34,27 +34,50 @@ def _redact(msg) -> str:
     return text.replace(PUBLIC_DATA_API_KEY, "***") if PUBLIC_DATA_API_KEY else text
 
 
+class RtmsApiError(Exception):
+    """RTMS가 HTTP 200으로 오류를 돌려줌 (한도 초과·키 문제 등). 빈 달로 저장하면 안 된다."""
+
+
+# 마지막 RTMS 응답 상태 (진단용, /api/status/rtms). 키는 절대 담지 않는다.
+api_status = {"lastOkAt": None, "lastError": None}
+
+
+def _record_error(lawd_cd: str, deal_ymd: str, code: str, msg: str) -> None:
+    api_status["lastError"] = {
+        "at": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "lawdCd": lawd_cd, "ym": deal_ymd, "code": code, "msg": _redact(msg)[:200],
+    }
+
+
 def _fetch_page(lawd_cd: str, deal_ymd: str, page_no: int) -> tuple[list[dict], int]:
-    """One page of RTMS results → (items, totalCount)."""
+    """One page of RTMS results → (items, totalCount). Raises on any API error."""
     # serviceKey stays in the URL as-is: data.go.kr keys are often pre-encoded
     # and `params=` would double-encode them.
     url = (
         f"{BASE_URL}?serviceKey={PUBLIC_DATA_API_KEY}"
         f"&LAWD_CD={lawd_cd}&DEAL_YMD={deal_ymd}&pageNo={page_no}&numOfRows={PAGE_SIZE}"
     )
-    resp = requests.get(url, timeout=10, verify=_VERIFY_SSL)
-    resp.raise_for_status()
+    try:
+        resp = requests.get(url, timeout=10, verify=_VERIFY_SSL)
+        resp.raise_for_status()
+    except Exception as e:
+        _record_error(lawd_cd, deal_ymd, "HTTP", f"{type(e).__name__}: {e}")
+        raise
     soup = BeautifulSoup(resp.content, "xml")
 
+    # 정상 응답: <header><resultCode>000</resultCode>. 게이트웨이 오류(한도 초과·키 만료 등)는
+    # HTTP 200이어도 <cmmMsgHeader><returnReasonCode>로 오고 resultCode가 없다.
     result_code = soup.select_one("resultCode")
-    if result_code and result_code.text.strip() not in ("00", "000"):
-        msg = soup.select_one("resultMsg")
+    code = result_code.text.strip() if result_code else ""
+    if code not in ("00", "000"):
+        reason = soup.select_one("returnReasonCode")
+        msg = soup.select_one("returnAuthMsg") or soup.select_one("errMsg") or soup.select_one("resultMsg")
+        code = code or (reason.text.strip() if reason else "unknown")
+        text = msg.text.strip() if msg else resp.content[:120].decode("utf-8", "replace")
         # e.g. 22 = LIMITED_NUMBER_OF_SERVICE_REQUESTS_EXCEEDS (daily quota)
-        logger.warning(
-            f"[transactions] {lawd_cd} {deal_ymd} API error {result_code.text.strip()}: "
-            f"{msg.text.strip() if msg else ''}"
-        )
-        return [], 0
+        logger.warning(f"[transactions] {lawd_cd} {deal_ymd} API error {code}: {_redact(text)}")
+        _record_error(lawd_cd, deal_ymd, code, text)
+        raise RtmsApiError(f"{code}: {_redact(text)}")
 
     items = [{tag.name: tag.text.strip() for tag in item.find_all()} for item in soup.select("item")]
     total = soup.select_one("totalCount")
@@ -62,6 +85,7 @@ def _fetch_page(lawd_cd: str, deal_ymd: str, page_no: int) -> tuple[list[dict], 
         total_count = int(total.text) if total else len(items)
     except ValueError:
         total_count = len(items)
+    api_status["lastOkAt"] = datetime.now().astimezone().isoformat(timespec="seconds")
     return items, total_count
 
 
@@ -94,8 +118,9 @@ _SLIM_FIELDS = (
     "aptNm", "umdNm", "buildYear", "dealAmount", "dealYear", "dealMonth",
     "dealDay", "excluUseAr", "floor", "cdealType", "dealingGbn",
 )
-# 캐시 형식이 바뀌면 올린다 (v2: 직거래/중개거래 구분 추가 → 지난 달도 한 번 다시 받음)
-_MONTH_CACHE_VERSION = "v2"
+# 캐시 형식이 바뀌면 올린다 (v2: 직거래/중개거래 구분 추가 → 지난 달도 한 번 다시 받음,
+# v3: API 오류가 빈 달로 저장돼 있던 캐시를 버리고 한 번 다시 받음)
+_MONTH_CACHE_VERSION = "v3"
 
 
 def _matches(item: dict, cfg: dict) -> bool:
@@ -153,13 +178,27 @@ def _district_month(apt_config: dict, ymd: str, recent: bool) -> list[dict] | No
         logger.warning(f"[transactions] {lawd_cd} {ymd} fetch failed: {_redact(e)}")
         return cached["items"] if cached is not None else None  # 실패 시 이전 값 사용
 
+    if not raw and cached is not None and cached.get("raw", 0) > 0:
+        # 구 전체 거래가 한 달 사이 0건이 될 수는 없다 — 이상한 응답으로 보고 이전 값을 지킨다
+        logger.warning(f"[transactions] {lawd_cd} {ymd} came back empty — keeping cached month")
+        return cached["items"]
+
     items = [
         {f: it.get(f, "") for f in _SLIM_FIELDS}
         for it in raw
         if any(_matches(it, c) for c in cfgs)
     ]
-    cache.write_json(key, {"_cached_at": datetime.now().astimezone().isoformat(), "items": items})
+    cache.write_json(key, {
+        "_cached_at": datetime.now().astimezone().isoformat(), "raw": len(raw), "items": items,
+    })
     return items
+
+
+def _old_tx_matches(tx: dict, cfg: dict) -> bool:
+    """저장해 둔 거래가 지금 필터에도 맞는지 (동 정보는 저장하지 않아 이름·준공년도만 본다)."""
+    if cfg.get("search_build_year") and tx.get("buildYear", "") != cfg["search_build_year"]:
+        return False
+    return any(name in tx.get("aptName", "") for name in cfg["search_names"])
 
 
 def _to_transaction(item: dict) -> dict:
@@ -201,7 +240,7 @@ def get_transactions(apt_config: dict, months: int = 12, force_refresh: bool = F
             range(months),
         ))
 
-    old_data = old.get("data", []) if old else []
+    old_data = [t for t in (old.get("data", []) if old else []) if _old_tx_matches(t, apt_config)]
     if all(r is None for r in results):
         # API 전체 장애(네트워크·SSL·키 만료 등): 빈 목록으로 기존 캐시를 덮어쓰지 않는다.
         logger.error(f"[transactions] All {months} months failed for {apt_name_key} — keeping old cache")

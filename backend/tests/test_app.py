@@ -128,3 +128,11 @@ def test_manual_refresh_reports_phase(client, monkeypatch):
     assert seen["transactions"]["elapsed"] >= 0
     done = client.get("/api/refresh/hillstate-nokbun").get_json()
     assert done["phase"] is None and done["elapsed"] is None
+
+
+def test_rtms_status_has_no_key(client):
+    from conftest import API_KEY
+    r = client.get("/api/status/rtms")
+    assert r.status_code == 200
+    assert set(r.get_json()) == {"lastOkAt", "lastError"}
+    assert API_KEY not in r.get_data(as_text=True)

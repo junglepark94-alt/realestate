@@ -174,3 +174,13 @@ def test_correction_and_new_deal_together(tg):
     assert r["corrected"] == [{"before": BASE[0], "after": fixed}]
     assert r["new"] == [fresh] and r["cancelled"] == []
     assert tg["sent"][-2].startswith("🏠") and tg["sent"][-1].startswith("✏️")
+
+
+def test_filter_change_drops_deals_silently(tg):
+    # 단지 필터가 바뀌어 빠진 거래(예: 이름이 비슷한 다른 단지)는 해제로 알리지 않는다
+    alerts.enable("t", "테스트단지", BASE)
+    r = alerts.check("t", "테스트단지", [BASE[0], BASE[2]], today=date(2026, 11, 27), filters="new")
+    assert r["cancelled"] == [] and r["corrected"] == [] and len(tg["sent"]) == 1
+    # 그다음부터는 평소처럼 해제를 알린다
+    r = alerts.check("t", "테스트단지", [BASE[2]], today=date(2026, 11, 27), filters="new")
+    assert r["cancelled"] == [BASE[0]]
