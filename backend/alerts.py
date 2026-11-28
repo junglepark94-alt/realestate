@@ -5,6 +5,9 @@ The bot token is a secret: it never appears in logs, responses or exception text
 
 RTMS deals have no id, so a deal is identified by date|price|floor|area. Seen
 deals are kept as a list (a multiset) so two identical deals still count as two.
+
+A seen deal that disappears while a new deal shows up differing in exactly one
+of those four fields is reported as a correction (정정), not as 해제 + 새 거래.
 """
 
 import logging
@@ -88,6 +91,12 @@ def deal_line(tx: dict) -> str:
     return f"{line} · 직거래" if tx.get("dealType") == "직거래" else line
 
 
+def _is_correction(old_key: str, new_key: str) -> bool:
+    """True when two deal keys differ in exactly one of date/price/floor/area."""
+    a, b = old_key.split("|"), new_key.split("|")
+    return len(a) == len(b) and sum(x != y for x, y in zip(a, b)) == 1
+
+
 def _read_ids() -> list[str]:
     data = cache.read_json(ALERTS_KEY) or {}
     return list(data.get("ids", []))
@@ -121,8 +130,8 @@ def disable(apt_id: str) -> None:
 
 
 def check(apt_id: str, name: str, transactions: list[dict], today: date | None = None) -> dict:
-    """Compare freshly fetched deals with what was seen; send new/cancelled ones."""
-    result = {"new": [], "cancelled": [], "sent": False}
+    """Compare freshly fetched deals with what was seen; send new/corrected/cancelled ones."""
+    result = {"new": [], "corrected": [], "cancelled": [], "sent": False}
     if not is_configured() or apt_id not in _read_ids():
         return result
     with _lock:
@@ -140,16 +149,25 @@ def check(apt_id: str, name: str, transactions: list[dict], today: date | None =
                 new.append(t)
 
         cutoff = ((today or date.today()) - relativedelta(months=CANCEL_WINDOW_MONTHS)).isoformat()
-        cancelled = []
-        for k, n in (seen - current).items():
+        cancelled, corrected = [], []
+        for k in sorted((seen - current).elements()):
             d, price, floor, area = (k.split("|") + ["", "", "", ""])[:4]
-            if d >= cutoff:
-                tx = {"date": d, "price": _num(price), "floor": floor, "area": _num(area)}
-                cancelled.extend(dict(tx) for _ in range(n))
+            tx = {"date": d, "price": _num(price), "floor": floor, "area": _num(area)}
+            after = next((t for t in new if _is_correction(k, deal_key(t))), None)
+            if after is not None:
+                new.remove(after)
+                corrected.append({"before": tx, "after": after})
+            elif d >= cutoff:
+                cancelled.append(tx)
 
         messages = []
         if new:
             messages.append("\n".join([f"🏠 {name} 새 실거래"] + [deal_line(t) for t in new]))
+        if corrected:
+            lines = [f"✏️ {name} 정정된 거래"]
+            for c in corrected:
+                lines += [deal_line(c["before"]), f"→ {deal_line(c['after'])}"]
+            messages.append("\n".join(lines))
         if cancelled:
             messages.append("\n".join([f"❌ {name} 해제된 거래"] + [deal_line(t) for t in cancelled]))
         try:
@@ -159,9 +177,12 @@ def check(apt_id: str, name: str, transactions: list[dict], today: date | None =
             return result  # 본 것을 갱신하지 않음 → 다음 갱신 때 다시 시도
 
         cache.write_json(_seen_key(apt_id), {"keys": list(current.elements())})
-        result.update(new=new, cancelled=cancelled, sent=bool(messages))
+        result.update(new=new, corrected=corrected, cancelled=cancelled, sent=bool(messages))
         if messages:
-            logger.info(f"[alerts] {apt_id}: sent {len(new)} new, {len(cancelled)} cancelled")
+            logger.info(
+                f"[alerts] {apt_id}: sent {len(new)} new, {len(corrected)} corrected, "
+                f"{len(cancelled)} cancelled"
+            )
         return result
 
 
