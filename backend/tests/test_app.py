@@ -136,3 +136,33 @@ def test_rtms_status_has_no_key(client):
     assert r.status_code == 200
     assert set(r.get_json()) == {"lastOkAt", "lastError"}
     assert API_KEY not in r.get_data(as_text=True)
+
+
+def test_rtms_probe(client, monkeypatch):
+    from conftest import API_KEY
+    from services import public_data
+    calls = []
+
+    def fake_get(url, **kw):
+        calls.append(url)
+
+        class R:
+            status_code = 200
+            content = (b"<response><header><resultCode>04</resultCode><resultMsg>HTTP ERROR</resultMsg>"
+                       b"</header></response>")
+        return R()
+
+    monkeypatch.setattr(public_data.requests, "get", fake_get)
+    monkeypatch.setattr(app_module, "_last_probe", [0.0])
+    errors_before = public_data.api_status["errorCount"]
+    r = client.post("/api/status/rtms/probe")
+    body = r.get_json()
+    assert r.status_code == 200 and body["allOk"] is False
+    assert [x["code"] for x in body["results"]] == ["04"] * 3
+    assert "DEAL_YMD=202508" in calls[0] and calls[0].endswith("numOfRows=10")
+    assert calls[2].endswith("numOfRows=1000")
+    assert public_data.api_status["errorCount"] == errors_before  # 진단 호출은 상태·캐시에 안 남음
+    assert API_KEY not in r.get_data(as_text=True)
+    assert client.post("/api/status/rtms/probe").status_code == 429  # 30초 제한
+    monkeypatch.setattr(app_module, "_last_probe", [0.0])
+    assert client.post("/api/status/rtms/probe?ym=2025-8").status_code == 400
