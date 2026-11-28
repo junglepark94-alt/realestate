@@ -244,3 +244,16 @@ def test_old_month_cache_without_deal_type_is_refetched(monkeypatch):
     txs = pd.get_transactions(APT, months=6, force_refresh=True, apt_id="t")
     assert any(f"DEAL_YMD={ymd}" in u for u in api.calls)
     assert [t["dealType"] for t in txs] == ["직거래"]
+
+
+def test_filter_applies_to_cached_and_fallback_lists(monkeypatch):
+    # 저장된 목록에 지금 필터와 안 맞는 거래가 있으면, API가 실패해도 화면에는 빼고 보여준다
+    ymd, ym = _months_ago(0)
+    mixed = [_item(ym=ym), _item(name="테스트힐역", ym=ym, day=9, buildYear="2022")]
+    monkeypatch.setattr(pd.requests, "get", FakeAPI({(ymd, 1): _xml(mixed)}))
+    assert len(pd.get_transactions(APT, months=1, force_refresh=True, apt_id="t")) == 2
+
+    strict = dict(APT, search_build_year="2010")
+    monkeypatch.setattr(pd.requests, "get", FakeAPI(fail=True))
+    assert [t["aptName"] for t in pd.get_transactions(strict, months=1, apt_id="t")] == ["테스트힐"]
+    assert [t["aptName"] for t in pd.get_transactions(strict, months=1, force_refresh=True, apt_id="t")] == ["테스트힐"]

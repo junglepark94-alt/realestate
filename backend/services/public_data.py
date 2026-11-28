@@ -229,7 +229,8 @@ def get_transactions(apt_config: dict, months: int = 12, force_refresh: bool = F
     # Return cache unless forced
     if not force_refresh and old and _age(old) < CACHE_TTL_TRANSACTIONS:
         logger.info(f"[transactions] Cache hit for {apt_name_key} ({len(old['data'])} items)")
-        return old["data"]
+        # 필터가 바뀐 뒤에도(예: 준공년도 추가) 저장된 목록에 남은 다른 단지 거래는 뺀다
+        return [t for t in old["data"] if _old_tx_matches(t, apt_config)]
 
     now = datetime.now()
     ymds = [(now - relativedelta(months=i)).strftime("%Y%m") for i in range(months)]
