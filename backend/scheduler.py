@@ -208,7 +208,7 @@ def alerts_due(now: datetime, last_run: str | None) -> bool:
 
 
 def run_alerts(now: datetime | None = None) -> int:
-    """🔔 켠 단지마다 최신 실거래를 다시 받아 새 거래·해제를 보낸다. 확인한 단지 수 반환."""
+    """🔔 켠 단지마다 최신 실거래를 다시 받아 새 거래·정정·해제를 보낸다. 확인한 단지 수 반환."""
     import alerts
     from services.public_data import get_transactions
 
@@ -222,7 +222,10 @@ def run_alerts(now: datetime | None = None) -> int:
             # 최근 몇 달만 다시 받으므로 빠르다 (지난 달은 구·월 캐시 사용)
             data = get_transactions(apt, months=24, force_refresh=True, apt_id=apt_id)
             r = alerts.check(apt_id, apt["name"], data)
-            logger.info(f"[alerts] {apt_id}: {len(r['new'])} new, {len(r['cancelled'])} cancelled")
+            logger.info(
+                f"[alerts] {apt_id}: {len(r['new'])} new, {len(r['corrected'])} corrected, "
+                f"{len(r['cancelled'])} cancelled"
+            )
             checked += 1
         except Exception as e:
             logger.error(f"[alerts] {apt_id} error: {e}")

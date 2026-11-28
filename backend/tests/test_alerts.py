@@ -134,3 +134,43 @@ def test_direct_deal_marked_and_key_unchanged(tg):
     # 거래 구분이 생겨도 같은 거래로 본다 (업그레이드 후 중복 알림 없음)
     upgraded = [dict(t, dealType="중개거래") for t in BASE] + [direct]
     assert alerts.check("t", "테스트단지", upgraded)["new"] == []
+
+
+def test_price_correction(tg):
+    alerts.enable("t", "테스트단지", BASE)
+    fixed = _tx("2026-10-01", 128000, "8")  # BASE[1]의 가격만 정정
+    r = alerts.check("t", "테스트단지", [BASE[0], fixed, BASE[2]], today=date(2026, 11, 27))
+    assert r["new"] == [] and r["cancelled"] == []
+    assert r["corrected"] == [{"before": BASE[1], "after": fixed}]
+    assert tg["sent"][-1] == (
+        "✏️ 테스트단지 정정된 거래\n"
+        "26.10.01 · 113㎡(34평) · 8층 · 12.5억\n"
+        "→ 26.10.01 · 113㎡(34평) · 8층 · 12.8억"
+    )
+    assert len(tg["sent"]) == 2  # 해제·새 거래 메시지는 따로 안 옴
+
+
+def test_correction_of_old_deal_still_reported(tg):
+    alerts.enable("t", "테스트단지", BASE)
+    fixed = _tx("2025-01-01", 100000, "4", 59.5)  # 6개월 지난 거래의 층 정정
+    r = alerts.check("t", "테스트단지", BASE[:2] + [fixed], today=date(2026, 11, 27))
+    assert r["corrected"] == [{"before": BASE[2], "after": fixed}] and r["new"] == []
+
+
+def test_two_fields_changed_is_cancel_plus_new(tg):
+    alerts.enable("t", "테스트단지", BASE)
+    other = _tx("2026-10-01", 140000, "15")  # 가격·층 둘 다 다름 → 다른 거래
+    r = alerts.check("t", "테스트단지", [BASE[0], other, BASE[2]], today=date(2026, 11, 27))
+    assert r["corrected"] == []
+    assert r["cancelled"] == [BASE[1]] and r["new"] == [other]
+    assert tg["sent"][-2].startswith("🏠") and tg["sent"][-1].startswith("❌")
+
+
+def test_correction_and_new_deal_together(tg):
+    alerts.enable("t", "테스트단지", BASE)
+    fixed = _tx("2026-09-01", 120000, "6")  # BASE[0] 층 정정
+    fresh = _tx("2026-11-20", 131000, "11")
+    r = alerts.check("t", "테스트단지", [fixed, BASE[1], BASE[2], fresh], today=date(2026, 11, 27))
+    assert r["corrected"] == [{"before": BASE[0], "after": fixed}]
+    assert r["new"] == [fresh] and r["cancelled"] == []
+    assert tg["sent"][-2].startswith("🏠") and tg["sent"][-1].startswith("✏️")
