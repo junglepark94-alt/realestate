@@ -101,13 +101,19 @@ def _fetch_page(lawd_cd: str, deal_ymd: str, page_no: int) -> tuple[list[dict], 
     return items, total_count
 
 
-def probe(lawd_cd: str, deal_ymd: str, rows: int) -> dict:
-    """진단용 1회 호출: 캐시·상태 기록 없이 API 응답을 그대로 요약한다 (키는 담지 않음)."""
-    url = (
-        f"{BASE_URL}?serviceKey={PUBLIC_DATA_API_KEY}"
-        f"&LAWD_CD={lawd_cd}&DEAL_YMD={deal_ymd}&pageNo=1&numOfRows={rows}"
-    )
-    out = {"lawdCd": lawd_cd, "ym": deal_ymd, "rows": rows}
+DEV_URL = "https://apis.data.go.kr/1613000/RTMSDataSvcAptTradeDev/getRTMSDataSvcAptTradeDev"
+
+
+def probe(lawd_cd: str, deal_ymd: str, rows: int | None, service: str = "basic") -> dict:
+    """진단용 1회 호출: 캐시·상태 기록 없이 API 응답을 그대로 요약한다 (키는 담지 않음).
+
+    rows=None이면 명세에 있는 파라미터(LAWD_CD, DEAL_YMD, serviceKey)만 보낸다.
+    service="dev"면 상세 자료 서비스(RTMSDataSvcAptTradeDev)를 부른다."""
+    base = DEV_URL if service == "dev" else BASE_URL
+    url = f"{base}?serviceKey={PUBLIC_DATA_API_KEY}&LAWD_CD={lawd_cd}&DEAL_YMD={deal_ymd}"
+    if rows is not None:
+        url += f"&pageNo=1&numOfRows={rows}"
+    out = {"service": service, "lawdCd": lawd_cd, "ym": deal_ymd, "rows": rows}
     started = datetime.now()
     try:
         resp = requests.get(url, timeout=15, verify=_VERIFY_SSL)

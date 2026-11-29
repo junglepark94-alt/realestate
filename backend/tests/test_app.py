@@ -158,9 +158,11 @@ def test_rtms_probe(client, monkeypatch):
     r = client.post("/api/status/rtms/probe")
     body = r.get_json()
     assert r.status_code == 200 and body["allOk"] is False
-    assert [x["code"] for x in body["results"]] == ["04"] * 3
+    assert [x["code"] for x in body["results"]] == ["04"] * 5
     assert "DEAL_YMD=202508" in calls[0] and calls[0].endswith("numOfRows=10")
     assert calls[2].endswith("numOfRows=1000")
+    assert calls[3].endswith("DEAL_YMD=202508") and "pageNo" not in calls[3]  # 명세 그대로
+    assert "RTMSDataSvcAptTradeDev/getRTMSDataSvcAptTradeDev" in calls[4]
     assert public_data.api_status["errorCount"] == errors_before  # 진단 호출은 상태·캐시에 안 남음
     assert API_KEY not in r.get_data(as_text=True)
     assert client.post("/api/status/rtms/probe").status_code == 429  # 30초 제한
