@@ -287,7 +287,8 @@ _last_probe = [0.0]
 @app.route("/api/status/rtms/probe", methods=["POST"])
 def rtms_probe():
     """실거래 API를 진짜 키로 작게 불러본다: 예전에 되던 달(기본 2025-08)과 지난달을 10건씩,
-    지난달은 평소처럼 1000건으로도. 응답 코드만 돌려주고 키·캐시는 건드리지 않는다."""
+    지난달은 평소처럼 1000건으로도, 페이지 파라미터 없이 명세 그대로, 상세 자료 서비스로도.
+    응답 코드만 돌려주고 키·캐시는 건드리지 않는다."""
     from datetime import datetime as _dt
     from dateutil.relativedelta import relativedelta
     from services import public_data
@@ -299,10 +300,13 @@ def rtms_probe():
     if not (lawd.isdigit() and len(lawd) == 5):
         return jsonify({"error": "lawd는 5자리 숫자여야 해요"}), 400
     last_month = (_dt.now() - relativedelta(months=1)).strftime("%Y%m")
-    checks = [(request.args.get("ym", "202508"), 10), (last_month, 10), (last_month, public_data.PAGE_SIZE)]
-    if not all(ym.isdigit() and len(ym) == 6 for ym, _ in checks):
+    ym = request.args.get("ym", "202508")
+    # (계약월, 건수, 서비스) — 건수 None은 페이지 파라미터 없이 명세 그대로
+    checks = [(ym, 10, "basic"), (last_month, 10, "basic"), (last_month, public_data.PAGE_SIZE, "basic"),
+              (ym, None, "basic"), (ym, 10, "dev")]
+    if not all(m.isdigit() and len(m) == 6 for m, _, _ in checks):
         return jsonify({"error": "ym은 YYYYMM 형식이어야 해요"}), 400
-    results = [public_data.probe(lawd, ym, rows) for ym, rows in checks]
+    results = [public_data.probe(lawd, m, rows, svc) for m, rows, svc in checks]
     return jsonify({"allOk": all(r["ok"] for r in results), "results": results})
 
 
