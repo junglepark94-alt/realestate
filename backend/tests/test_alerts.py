@@ -150,11 +150,21 @@ def test_price_correction(tg):
     assert len(tg["sent"]) == 2  # 해제·새 거래 메시지는 따로 안 옴
 
 
-def test_correction_of_old_deal_still_reported(tg):
+def test_old_month_deals_are_silent(tg):
+    # 지난달 이전에 계약된 거래는 새 거래·정정·해제 모두 알리지 않는다
     alerts.enable("t", "테스트단지", BASE)
-    fixed = _tx("2025-01-01", 100000, "4", 59.5)  # 6개월 지난 거래의 층 정정
-    r = alerts.check("t", "테스트단지", BASE[:2] + [fixed], today=date(2026, 11, 27))
-    assert r["corrected"] == [{"before": BASE[2], "after": fixed}] and r["new"] == []
+    fixed = _tx("2025-01-01", 100000, "4", 59.5)  # 옛 거래의 층 정정
+    late = _tx("2026-09-15", 110000, "2")  # 늦게 잡힌 9월 거래 (오늘 11월 기준 지난달 이전)
+    r = alerts.check("t", "테스트단지", [BASE[1], fixed, late], today=date(2026, 11, 27))
+    assert r == {"new": [], "corrected": [], "cancelled": [], "sent": False}
+    assert len(tg["sent"]) == 1
+    # 다음에 같은 거래가 그대로면 아무 일 없음 (본 것으로 갱신됨)
+    assert alerts.check("t", "테스트단지", [BASE[1], fixed, late], today=date(2026, 11, 27))["sent"] is False
+
+
+def test_alert_cutoff_is_first_of_last_month():
+    assert alerts.alert_cutoff(date(2026, 11, 30)) == "2026-10-01"
+    assert alerts.alert_cutoff(date(2027, 1, 5)) == "2026-12-01"
 
 
 def test_two_fields_changed_is_cancel_plus_new(tg):
@@ -168,10 +178,10 @@ def test_two_fields_changed_is_cancel_plus_new(tg):
 
 def test_correction_and_new_deal_together(tg):
     alerts.enable("t", "테스트단지", BASE)
-    fixed = _tx("2026-09-01", 120000, "6")  # BASE[0] 층 정정
+    fixed = _tx("2026-10-01", 125000, "9")  # BASE[1] 층 정정
     fresh = _tx("2026-11-20", 131000, "11")
-    r = alerts.check("t", "테스트단지", [fixed, BASE[1], BASE[2], fresh], today=date(2026, 11, 27))
-    assert r["corrected"] == [{"before": BASE[0], "after": fixed}]
+    r = alerts.check("t", "테스트단지", [BASE[0], fixed, BASE[2], fresh], today=date(2026, 11, 27))
+    assert r["corrected"] == [{"before": BASE[1], "after": fixed}]
     assert r["new"] == [fresh] and r["cancelled"] == []
     assert tg["sent"][-2].startswith("🏠") and tg["sent"][-1].startswith("✏️")
 
@@ -182,5 +192,6 @@ def test_filter_change_drops_deals_silently(tg):
     r = alerts.check("t", "테스트단지", [BASE[0], BASE[2]], today=date(2026, 11, 27), filters="new")
     assert r["cancelled"] == [] and r["corrected"] == [] and len(tg["sent"]) == 1
     # 그다음부터는 평소처럼 해제를 알린다
-    r = alerts.check("t", "테스트단지", [BASE[2]], today=date(2026, 11, 27), filters="new")
-    assert r["cancelled"] == [BASE[0]]
+    alerts.check("t", "테스트단지", [BASE[0], BASE[1], BASE[2]], today=date(2026, 11, 27), filters="new")
+    r = alerts.check("t", "테스트단지", [BASE[0], BASE[2]], today=date(2026, 11, 27), filters="new")
+    assert r["cancelled"] == [BASE[1]]

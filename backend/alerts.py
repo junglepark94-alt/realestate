@@ -14,7 +14,7 @@ import logging
 import os
 import threading
 from collections import Counter
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 
 from dateutil.relativedelta import relativedelta
 import requests
@@ -25,7 +25,9 @@ from config import APARTMENTS
 logger = logging.getLogger(__name__)
 
 ALERTS_KEY = "alerts"
-CANCEL_WINDOW_MONTHS = 6  # 이보다 오래된 거래가 사라지면 24개월 창에서 빠진 것으로 본다
+# 지난달 1일 이후 계약된 거래만 알린다 (새 거래·정정·해제 모두). 그보다 오래된 거래는
+# 조용히 '본 것'만 갱신한다 — 늦게 다시 잡힌 옛 거래나 24개월 창에서 빠진 거래 포함.
+_KST = timezone(timedelta(hours=9))
 
 _lock = threading.Lock()
 
@@ -90,6 +92,12 @@ def deal_line(tx: dict) -> str:
     d = str(tx.get("date", ""))[2:].replace("-", ".")
     line = f"{d} · {area_label(tx.get('area'))} · {tx.get('floor')}층 · {tx.get('price', 0) / 10000:.1f}억"
     return f"{line} · 직거래" if tx.get("dealType") == "직거래" else line
+
+
+def alert_cutoff(today: date | None = None) -> str:
+    """알림 대상 첫날: 지난달 1일 (KST), 'YYYY-MM-DD'."""
+    today = today or datetime.now(_KST).date()
+    return (today.replace(day=1) - relativedelta(months=1)).isoformat()
 
 
 def _is_correction(old_key: str, new_key: str) -> bool:
@@ -165,7 +173,7 @@ def check(apt_id: str, name: str, transactions: list[dict], today: date | None =
                 added[k] -= 1
                 new.append(t)
 
-        cutoff = ((today or date.today()) - relativedelta(months=CANCEL_WINDOW_MONTHS)).isoformat()
+        cutoff = alert_cutoff(today)
         cancelled, corrected = [], []
         for k in sorted((seen - current).elements()) if not filters_changed else []:
             d, price, floor, area = (k.split("|") + ["", "", "", ""])[:4]
@@ -176,6 +184,9 @@ def check(apt_id: str, name: str, transactions: list[dict], today: date | None =
                 corrected.append({"before": tx, "after": after})
             elif d >= cutoff:
                 cancelled.append(tx)
+        new = [t for t in new if str(t.get("date", "")) >= cutoff]
+        corrected = [c for c in corrected
+                     if max(str(c["before"]["date"]), str(c["after"].get("date", ""))) >= cutoff]
 
         messages = []
         if new:
